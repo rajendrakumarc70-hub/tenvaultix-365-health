@@ -23,7 +23,7 @@ DEFAULT_PLANS = [
      "scan_days": 7, "tagline": "", "features": [], "public": False, "featured": False, "cta": "trial", "sort": 0},
     {"id": "essentials", "name": "Essentials", "price_inr": 1999, "price_usd": 39, "unit": "month", "max_users": 50,
      "scan_days": 7, "tagline": "", "public": True, "featured": False, "cta": "trial", "sort": 1,
-     "features": ["All 20 checks, every week", "Money-wasted estimate", "Step-by-step fix guides",
+     "features": ["All 35 checks, every week", "Money-wasted estimate", "Step-by-step fix guides",
                   "PDF report for insurers and auditors"]},
     {"id": "business", "name": "Business", "price_inr": 4999, "price_usd": 79, "unit": "month", "max_users": 200,
      "scan_days": 1, "tagline": "", "public": True, "featured": True, "cta": "trial", "sort": 2,

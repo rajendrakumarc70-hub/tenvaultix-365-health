@@ -414,6 +414,7 @@ input:focus-visible, .btn:focus-visible, summary:focus-visible, a:focus-visible 
 .bp-marker.st-warn circle { fill: var(--bp-warn); }
 .bp-marker text { fill: #fff; font-size: 13px; font-weight: 600; text-anchor: middle; pointer-events: none; }
 .bp-marker.st-warn text { fill: #3d2600; }
+.bp-marker.bp-more text { font-size: 11px; }
 .bp-marker:hover circle, .bp-marker.hl circle { stroke-width: 4; }
 .bp-marker:focus { outline: none; }
 .bp-marker:focus-visible circle { stroke: var(--sky-soft); stroke-width: 5; }

@@ -15,7 +15,7 @@ tenant, a scan every week (or every day on higher plans).
  2. Sign in             ──▶   Microsoft sign-in (work accounts)  ──▶   Entra ID
  3. Admin approves      ──▶   admin-consent link  ──▶                  Microsoft's consent screen
  4. Scan                ──▶   app-only token for *their* tenant  ──▶   Microsoft Graph (read-only)
-                              collector → 20 checks → score → findings stored
+                              collector → 35 checks → score → findings stored
  5. Report              ◀──   dashboard, full report, Save as PDF, history, team access
 ```
 
@@ -25,7 +25,7 @@ tenant, a scan every week (or every day on higher plans).
 |---|---|---|
 | Free domain check | `app/dnscheck.py` | SPF, DMARC and DKIM for any domain, no sign-in. The lead magnet on the home page. |
 | Collector | `app/collector.py` | Reads a read-only snapshot of a tenant from Microsoft Graph. Each section fails on its own, so a missing licence or permission becomes "not checked, here's why" rather than a broken scan. |
-| Check library | `app/checks/catalog.yaml` + `app/checks/rules.py` | 20 checks. Wording, severity and fix steps live in YAML; the pass/warn/fail logic lives in Python under the same id. |
+| Check library | `app/checks/catalog.yaml` + `app/checks/rules.py` | 35 checks. Wording, severity and fix steps live in YAML; the pass/warn/fail logic lives in Python under the same id. |
 | Scoring | `app/scoring.py` | 0–100 score weighted by severity, grade A–F, score per area, money wasted, "what changed since last scan". |
 | License prices | `app/data/license_prices.yaml` | Microsoft list prices (after the July 2026 increase) used for the money-wasted estimate. Review when Microsoft changes prices. |
 | One-click fixes | `app/fixes.py`, `app/templates/fix.html` | Optional fixes for four safe settings (app approvals, app registration, guest invitations, "Anyone" links). Preview → the admin approves one delegated permission on Microsoft's screen → the app changes the setting with the admin's own rights, reads it back, records who/what/when and offers Undo. The admin's token is used once and not kept. History on the dashboard under "Changes made". |

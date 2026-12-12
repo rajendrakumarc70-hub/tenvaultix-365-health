@@ -17,16 +17,16 @@ LOGIN_HOST = "https://login.microsoftonline.com"
 # Read-only Microsoft Graph application permissions the app registration must request.
 # Shown to customers on the Connect page, so each one has a plain-English reason.
 GRAPH_PERMISSIONS = [
-    ("Directory.Read.All", "Read users, admin roles, licenses and company domains."),
+    ("Directory.Read.All", "Read users, admin roles, licenses, company domains, and which apps have access to company data."),
     ("AuditLog.Read.All", "See when each person last signed in and who has set up MFA (Business Premium tenants)."),
     ("UserAuthenticationMethod.Read.All", "See which sign-in methods (Authenticator app, phone, passkey) each person has registered."),
-    ("Policy.Read.All", "Read security defaults, Conditional Access, app-consent and guest-invite settings."),
+    ("Policy.Read.All", "Read security defaults, Conditional Access, app-consent, guest-access and guest-invite settings."),
     ("RoleManagement.Read.Directory", "Read who holds admin roles."),
     ("Reports.Read.All", "Read Microsoft 365 usage reports to find unused licenses."),
-    ("SecurityEvents.Read.All", "Read your Microsoft Secure Score."),
-    ("MailboxSettings.Read", "Read inbox rules to spot email being forwarded outside the company. Never reads email content."),
-    ("SharePointTenantSettings.Read.All", "Read SharePoint and OneDrive sharing settings."),
-    ("DeviceManagementManagedDevices.Read.All", "Read whether Intune-managed devices meet your security rules."),
+    ("SecurityEvents.Read.All", "Read your Microsoft Secure Score and Microsoft's recommended actions."),
+    ("MailboxSettings.Read", "Read inbox rules to spot email being forwarded outside the company or hidden by a hacker. Never reads email content."),
+    ("SharePointTenantSettings.Read.All", "Read SharePoint and OneDrive sharing and sign-in settings."),
+    ("DeviceManagementManagedDevices.Read.All", "Read whether Intune-managed devices meet your security rules, are encrypted and still check in."),
 ]
 
 # Plans, prices and the trial length live in the database and are edited in the console (see licensing.py).

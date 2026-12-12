@@ -218,14 +218,25 @@
 
       {# ---- the inspector's numbered marks #}
       <g class="bp-markers">
-        {% for key, g in GEO.items() %}{% for n in bp.rooms[key].notes %}{% set note = bp.notes[n - 1] %}
+        {# at most 4 marks fit beside a room's name: beyond that, 3 marks and a "+n" mark for the rest #}
+        {% for key, g in GEO.items() %}{% set room_notes = bp.rooms[key].notes %}
+        {%- set over = room_notes|length > 4 %}{% set shown = room_notes[:3] if over else room_notes %}
+        {%- set slots = shown|length + (1 if over else 0) %}
+        {% for n in shown %}{% set note = bp.notes[n - 1] %}
         <a class="bp-marker st-{{ note.status }}" href="#{{ note.check_id }}" data-room="{{ key }}" data-note="{{ n }}">
           <title>{{ n }}. {{ note.text }}</title>
-          {%- set cx = g.x + g.w - 22 - (loop.length - loop.index) * 28 %}
+          {%- set cx = g.x + g.w - 22 - (slots - loop.index) * 28 %}
           <circle cx="{{ cx }}" cy="{{ g.y + 23 }}" r="12"/>
           <text x="{{ cx }}" y="{{ g.y + 28 }}">{{ n }}</text>
         </a>
-        {% endfor %}{% endfor %}
+        {% endfor %}
+        {%- if over %}{% set next_note = bp.notes[room_notes[3] - 1] %}
+        <a class="bp-marker bp-more st-{{ next_note.status }}" href="#{{ next_note.check_id }}" data-room="{{ key }}">
+          <title>{{ room_notes|length - 3 }} more notes for this room ({{ room_notes[3:]|join(', ') }}), listed below the drawing</title>
+          <circle cx="{{ g.x + g.w - 22 }}" cy="{{ g.y + 23 }}" r="12"/>
+          <text x="{{ g.x + g.w - 22 }}" y="{{ g.y + 28 }}">+{{ room_notes|length - 3 }}</text>
+        </a>
+        {%- endif %}{% endfor %}
       </g>
     </svg>
     </div>

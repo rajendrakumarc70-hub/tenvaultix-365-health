@@ -34,6 +34,9 @@ GLOBAL_ADMINS = [0, 1, 3]
 NO_MFA = [3, 15, 22]
 IDLE_DAYS = {12: 124, 27: None, 33: 97}  # index: days since last activity (None = never)
 FORWARDER = 21
+PHONE_ONLY_MFA = [9, 18, 26]          # staff whose only MFA is a text message
+UNENCRYPTED = [8, 13]                 # Windows laptops without BitLocker
+SILENT_DEVICE = 19                    # not checked in for weeks
 
 
 def _resolver() -> StaticResolver:
@@ -74,14 +77,16 @@ def snapshot(now: datetime | None = None) -> dict:
             "id": f"user-{i}", "name": f"{first} {last}", "upn": f"{first}.{last}@{DOMAIN}".lower(),
             "enabled": True, "type": "Member", "created": ago(400 + i), "license_skus": licenses,
             "has_mailbox": True, "last_activity": ago(idle), "mfa": i not in NO_MFA,
+            "mfa_methods": [] if i in NO_MFA else ["phone"] if i in PHONE_ONLY_MFA else ["authenticator", "phone"],
         })
     users.append({"id": "user-reception", "name": "Reception Desk", "upn": f"reception@{DOMAIN}", "enabled": True,
                   "type": "Member", "created": ago(700), "license_skus": [], "has_mailbox": False,
-                  "last_activity": ago(2), "mfa": None})
+                  "last_activity": ago(2), "mfa": None, "mfa_methods": None})
     for n, (name, upn) in enumerate([("Rakesh Menon", "rakesh.menon"), ("Julia Fernandes", "julia.fernandes")]):
         users.append({"id": f"user-left-{n}", "name": name, "upn": f"{upn}@{DOMAIN}", "enabled": False,
                       "type": "Member", "created": ago(900), "license_skus": ["O365_BUSINESS_PREMIUM"],
-                      "has_mailbox": True, "last_activity": ago(160 + 40 * n), "mfa": True})
+                      "has_mailbox": True, "last_activity": ago(160 + 40 * n), "mfa": True,
+                      "mfa_methods": ["authenticator"]})
     for name, upn, idle, created in [
         ("Audit Partner", "audit_ca-firm.example#EXT#", 210, 400),
         ("IT Consultant", "consultant_itpartner.example#EXT#", 6, 200),
@@ -89,7 +94,7 @@ def snapshot(now: datetime | None = None) -> dict:
     ]:
         users.append({"id": f"guest-{upn[:5]}", "name": name, "upn": f"{upn}@acmediagnostics.onmicrosoft.com",
                       "enabled": True, "type": "Guest", "created": ago(created), "license_skus": [],
-                      "has_mailbox": False, "last_activity": ago(idle), "mfa": None})
+                      "has_mailbox": False, "last_activity": ago(idle), "mfa": None, "mfa_methods": None})
 
     consumed = {part: sum(part in u["license_skus"] for u in users) for part in SKUS}
     consumed["FLOW_FREE"] = 3
@@ -102,7 +107,8 @@ def snapshot(now: datetime | None = None) -> dict:
         state = "inGracePeriod" if i == 25 else "compliant"
         os_name = "iOS" if i % 5 == 0 else "Android" if i % 7 == 0 else "Windows"
         devices.append({"name": f"ACME-{'PH' if os_name != 'Windows' else 'LT'}-{i + 1:03d}", "os": os_name,
-                        "compliance": state, "user": users[i]["upn"]})
+                        "compliance": state, "user": users[i]["upn"], "encrypted": i not in UNENCRYPTED,
+                        "jailbroken": False, "last_sync": ago(47 if i == SILENT_DEVICE else i % 3)})
 
     resolver = _resolver()
     return {
@@ -135,17 +141,42 @@ def snapshot(now: datetime | None = None) -> dict:
         ],
         "authorization_policy": {
             "allowInvitesFrom": "adminsGuestInvitersAndAllMembers",
+            "guestUserRoleId": "10dae51f-b6af-4016-8d66-8c2a99b929b3",
             "defaultUserRolePermissions": {
                 "allowedToCreateApps": True,
+                "allowedToCreateTenants": True,
                 "permissionGrantPoliciesAssigned": [
                     "ManagePermissionGrantsForSelf.microsoft-user-default-legacy",
                     "ManagePermissionGrantsForOwnedResource.microsoft-dynamically-managed-permissions-for-team",
                 ],
             },
         },
-        "sharepoint": {"sharing_capability": "externalUserAndGuestSharing"},
+        "sharepoint": {"sharing_capability": "externalUserAndGuestSharing", "guest_resharing": True,
+                       "invite_must_match": False, "legacy_auth": True},
+        "admin_consent": {"enabled": False},
+        "app_credentials": [
+            {"app": "Tally Connector", "kind": "secret", "name": "tally-sync", "starts": ago(353), "ends": ago(-12)},
+            {"app": "Website contact form", "kind": "secret", "name": "", "starts": ago(800), "ends": ago(70)},
+            {"app": "Lab report portal", "kind": "certificate", "name": "portal-cert", "starts": ago(100),
+             "ends": ago(-265)},
+        ],
+        "app_consents": [
+            {"app": "PDF Converter Pro", "publisher": None, "verified": False, "everyone": False, "people": 2,
+             "can": ["open all files", "read email"]},
+            {"app": "QuickSign Docs", "publisher": "QuickSign Ltd", "verified": True, "everyone": True, "people": 0,
+             "can": ["open all files"]},
+        ],
+        "score_actions": [
+            {"title": "Require multifactor authentication for all users", "points": 9.0, "url": None},
+            {"title": "Turn on Safe Attachments for SharePoint, OneDrive and Teams", "points": 8.0, "url": None},
+            {"title": "Block sign-ins with a high sign-in risk", "points": 7.0, "url": None},
+            {"title": "Create Safe Links policies for email messages", "points": 6.0, "url": None},
+            {"title": "Block automatic forwarding to outside domains", "points": 5.0, "url": None},
+        ],
         "forwarding": [{"user": f"{users[FORWARDER]['name']} ({users[FORWARDER]['upn']})",
                         "rule": "Copy invoices", "targets": ["invoices.backup@mailbox.example"]}],
+        "hiding_rules": [{"user": f"{users[FORWARDER]['name']} ({users[FORWARDER]['upn']})", "rule": ".",
+                          "why": "deletes emails mentioning 'invoice', 'bank details'"}],
         "mailboxes_checked": sum(1 for u in users if u["enabled"] and u["has_mailbox"]),
         "devices": devices,
         "secure_score": {"current": 38.5, "max": 92.0},

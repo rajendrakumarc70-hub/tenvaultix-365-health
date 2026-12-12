@@ -29,6 +29,44 @@ NOT_MFA = {
 }
 MAX_DOMAINS = 5
 
+# Sign-in methods, in plain words. "phone" (text message or voice call) is the weakest MFA: SIM swaps beat it.
+REPORT_METHODS = {
+    "mobilePhone": "phone", "alternateMobilePhone": "phone", "officePhone": "phone",
+    "microsoftAuthenticatorPush": "authenticator", "microsoftAuthenticatorPasswordless": "authenticator",
+    "softwareOneTimePasscode": "code app", "hardwareOneTimePasscode": "hardware token",
+    "fido2SecurityKey": "passkey", "passKeyDeviceBound": "passkey", "passKeyDeviceBoundAuthenticator": "passkey",
+    "passKeyDeviceBoundWindowsHello": "passkey", "windowsHelloForBusiness": "Windows Hello",
+}
+GRAPH_METHODS = {
+    "#microsoft.graph.phoneAuthenticationMethod": "phone",
+    "#microsoft.graph.microsoftAuthenticatorAuthenticationMethod": "authenticator",
+    "#microsoft.graph.softwareOathAuthenticationMethod": "code app",
+    "#microsoft.graph.hardwareOathAuthenticationMethod": "hardware token",
+    "#microsoft.graph.fido2AuthenticationMethod": "passkey",
+    "#microsoft.graph.platformCredentialAuthenticationMethod": "passkey",
+    "#microsoft.graph.windowsHelloForBusinessAuthenticationMethod": "Windows Hello",
+}
+# Delegated permissions that let an outside app read or change mail, files or accounts.
+RISKY_SCOPES = {
+    "Mail.Read": "read email", "Mail.ReadWrite": "read and change email", "Mail.Send": "send email",
+    "Mail.Read.Shared": "read shared mailboxes", "Mail.ReadWrite.Shared": "change shared mailboxes",
+    "Mail.Send.Shared": "send from shared mailboxes", "MailboxSettings.ReadWrite": "change mailbox rules",
+    "EWS.AccessAsUser.All": "full mailbox access", "full_access_as_user": "full mailbox access",
+    "IMAP.AccessAsUser.All": "full mailbox access", "POP.AccessAsUser.All": "full mailbox access",
+    "Files.Read.All": "open all files", "Files.ReadWrite.All": "change all files", "Sites.Read.All": "open all sites",
+    "Sites.ReadWrite.All": "change all sites", "Sites.FullControl.All": "control all sites",
+    "Notes.ReadWrite.All": "change OneNote notebooks", "Contacts.ReadWrite": "change contacts",
+    "Directory.ReadWrite.All": "change accounts and settings", "User.ReadWrite.All": "change user accounts",
+    "Group.ReadWrite.All": "change groups and Teams", "Application.ReadWrite.All": "change apps",
+    "RoleManagement.ReadWrite.Directory": "change admin roles",
+    "AppRoleAssignment.ReadWrite.All": "grant itself more access",
+}
+MICROSOFT_TENANTS = {"f8cdef31-a31e-4b4a-93e4-5f571e91255a", "72f988bf-86f1-41af-91ab-2d7cd011db47"}
+# Words attackers filter on when they hide replies about the payment they are faking.
+HIDE_WORDS = ("invoice", "payment", "paid", "bank", "transfer", "wire", "remittance", "account", "salary",
+              "payroll", "hack", "phish", "compromis", "password", "fraud", "suspicious", "security")
+SCORE_ACTIONS = 5
+
 NO_PERMISSION = ("We don't have permission to read this. An admin can approve the latest permissions from "
                  "the Connect page.")
 NEEDS_P1 = "Needs Microsoft Entra ID P1, which comes with Microsoft 365 Business Premium (or E3/E5)."
@@ -64,6 +102,30 @@ def _iso_date(day: str) -> str | None:
     return f"{day}T00:00:00Z" if day else None
 
 
+def _hides_mail(rule: dict) -> str | None:
+    """Why an inbox rule looks like an attacker hiding emails, or None. Attackers who take over a mailbox add rules
+    that delete or bury replies about the payment they're faking, often with a blank or dot-only name."""
+    actions = rule.get("actions") or {}
+    hides = actions.get("delete") or actions.get("permanentDelete") or (
+        actions.get("moveToFolder") and actions.get("markAsRead"))
+    if not hides:
+        return None
+    conditions = rule.get("conditions") or {}
+    words = [w for key in ("subjectContains", "bodyContains", "bodyOrSubjectContains")
+             for w in conditions.get(key) or [] if any(h in str(w).lower() for h in HIDE_WORDS)]
+    odd_name = not (rule.get("displayName") or "").strip(" .,-_*'\"")
+    everything = not any(v for v in conditions.values()) and not any(v for v in (rule.get("exceptions") or {}).values())
+    what = "permanently deletes" if actions.get("permanentDelete") else (
+        "deletes" if actions.get("delete") else "moves and marks as read")
+    if words:
+        return f"{what} emails mentioning {', '.join(repr(w) for w in words[:4])}"
+    if everything:
+        return f"{what} every incoming email"
+    if odd_name:
+        return f"{what} emails, and has no proper name"
+    return None
+
+
 class Collector:
     def __init__(self, graph: GraphClient, resolver: Resolver, tenant_id: str, *,
                  max_mailboxes: int = 500, workers: int = 8, now: datetime | None = None):
@@ -79,7 +141,8 @@ class Collector:
             "skus": None, "users": None, "activity": None, "activity_source": None,
             "mfa": None, "mfa_source": None, "roles": None, "security_defaults": None,
             "conditional_access": None, "authorization_policy": None, "sharepoint": None,
-            "forwarding": None, "mailboxes_checked": 0, "devices": None, "secure_score": None, "dns": None,
+            "forwarding": None, "hiding_rules": None, "mailboxes_checked": 0, "devices": None, "secure_score": None,
+            "dns": None, "admin_consent": None, "app_credentials": None, "app_consents": None, "score_actions": None,
         }
 
     def _step(self, section: str, fn: Callable[[], object]) -> None:
@@ -103,7 +166,7 @@ class Collector:
             self._step("activity", self._activity)
             self._step("mfa", self._mfa)
         else:
-            for section in ("activity", "mfa", "forwarding"):
+            for section in ("activity", "mfa", "forwarding", "hiding_rules"):
                 self._skip(section, self.snap["unavailable"].get("users", "User list unavailable."))
         self._step("security_defaults", self._security_defaults)
         if self.snap["features"].get("entra_p1"):
@@ -111,17 +174,23 @@ class Collector:
         else:
             self._skip("conditional_access", NEEDS_P1)
         self._step("authorization_policy", self._authorization_policy)
+        self._step("admin_consent", self._admin_consent)
+        self._step("app_credentials", self._app_credentials)
+        self._step("app_consents", self._app_consents)
         if self.snap["features"].get("sharepoint", True):
             self._step("sharepoint", self._sharepoint)
         else:
             self._skip("sharepoint", NO_SHAREPOINT)
         if self.snap["users"] is not None:
             self._step("forwarding", self._forwarding)
+            if "forwarding" in self.snap["unavailable"]:
+                self._skip("hiding_rules", self.snap["unavailable"]["forwarding"])
         if self.snap["features"].get("intune"):
             self._step("devices", self._devices)
         else:
             self._skip("devices", NEEDS_INTUNE)
         self._step("secure_score", self._secure_score)
+        self._step("score_actions", self._score_actions)
         self._step("dns", self._dns)
         return self.snap
 
@@ -173,7 +242,7 @@ class Collector:
                 "type": u.get("userType") or "Member", "created": u.get("createdDateTime"),
                 "license_skus": [s["part_number"] for s in skus],
                 "has_mailbox": any(s["has_mailbox"] for s in skus),
-                "last_activity": None, "mfa": None,
+                "last_activity": None, "mfa": None, "mfa_methods": None,
             })
         return users
 
@@ -225,6 +294,9 @@ class Collector:
                 for row in self.graph.iter_all("/reports/authenticationMethods/userRegistrationDetails"):
                     if row.get("id") in users:
                         users[row["id"]]["mfa"] = bool(row.get("isMfaRegistered"))
+                        if row.get("methodsRegistered") is not None:
+                            users[row["id"]]["mfa_methods"] = sorted(
+                                {REPORT_METHODS[m] for m in row["methodsRegistered"] if m in REPORT_METHODS})
                 self.snap["mfa_source"] = "registration report"
                 return True
             except GraphError as exc:
@@ -235,12 +307,13 @@ class Collector:
         targets = [u for u in self.snap["users"] if u["enabled"] and u["type"] == "Member"
                    and (u["license_skus"] or u["id"] in admin_ids)][: self.max_mailboxes]
 
-        def methods(user: dict) -> bool:
-            found = self.graph.get_all(f"/users/{user['id']}/authentication/methods")
-            return any(m.get("@odata.type") not in NOT_MFA for m in found)
+        def methods(user: dict) -> list[str]:
+            return [m.get("@odata.type") for m in self.graph.get_all(f"/users/{user['id']}/authentication/methods")]
 
-        for user, result in self._per_user(methods, targets):
-            user["mfa"] = result
+        for user, found in self._per_user(methods, targets):
+            strong = [t for t in found if t not in NOT_MFA]
+            user["mfa"] = bool(strong)
+            user["mfa_methods"] = sorted({GRAPH_METHODS.get(t, "other") for t in strong})
         self.snap["mfa_source"] = "sign-in methods"
         return True
 
@@ -266,22 +339,73 @@ class Collector:
         data = self.graph.get("/policies/authorizationPolicy")
         if "value" in data:
             data = data["value"][0]
-        return {"allowInvitesFrom": data.get("allowInvitesFrom"),
+        return {"allowInvitesFrom": data.get("allowInvitesFrom"), "guestUserRoleId": data.get("guestUserRoleId"),
                 "defaultUserRolePermissions": data.get("defaultUserRolePermissions") or {}}
+
+    def _admin_consent(self) -> dict:
+        return {"enabled": bool(self.graph.get("/policies/adminConsentRequestPolicy").get("isEnabled"))}
+
+    def _app_credentials(self) -> list[dict]:
+        """Passwords (client secrets) and certificates of the company's own app registrations: dates only."""
+        found = []
+        for app in self.graph.iter_all("/applications", {"$select": "displayName,passwordCredentials,keyCredentials"}):
+            for kind, key in (("secret", "passwordCredentials"), ("certificate", "keyCredentials")):
+                for cred in app.get(key) or []:
+                    found.append({"app": app.get("displayName") or "Unnamed app", "kind": kind,
+                                  "name": cred.get("displayName") or "", "starts": cred.get("startDateTime"),
+                                  "ends": cred.get("endDateTime")})
+        return found
+
+    def _app_consents(self) -> list[dict]:
+        """Outside apps people have allowed to read or change mail, files or accounts (delegated permissions)."""
+        apps: dict[str, dict] = {}
+        for grant in self.graph.iter_all("/oauth2PermissionGrants"):
+            risky = sorted({s for s in (grant.get("scope") or "").split() if s in RISKY_SCOPES})
+            if not risky:
+                continue
+            app = apps.setdefault(grant.get("clientId", ""), {"scopes": set(), "everyone": False, "people": set()})
+            app["scopes"].update(risky)
+            if grant.get("consentType") == "AllPrincipals":
+                app["everyone"] = True
+            elif grant.get("principalId"):
+                app["people"].add(grant["principalId"])
+        found = []
+        for client_id, app in apps.items():
+            try:
+                sp = self.graph.get(f"/servicePrincipals/{client_id}", {
+                    "$select": "displayName,appOwnerOrganizationId,publisherName,verifiedPublisher"})
+            except GraphError as exc:
+                if exc.forbidden:
+                    raise
+                sp = {}
+            if sp.get("appOwnerOrganizationId") in MICROSOFT_TENANTS:
+                continue  # Microsoft's own apps
+            verified = (sp.get("verifiedPublisher") or {}).get("displayName")
+            found.append({"app": sp.get("displayName") or "Unknown app", "publisher": verified or sp.get("publisherName"),
+                          "verified": bool(verified), "everyone": app["everyone"], "people": len(app["people"]),
+                          "can": sorted({RISKY_SCOPES[s] for s in app["scopes"]})})
+        return sorted(found, key=lambda a: (a["verified"], a["app"].lower()))
 
     def _sharepoint(self) -> dict:
         data = self.graph.get("/admin/sharepoint/settings")
-        return {"sharing_capability": data.get("sharingCapability")}
+        return {"sharing_capability": data.get("sharingCapability"),
+                "guest_resharing": data.get("isResharingByExternalUsersEnabled"),
+                "invite_must_match": data.get("isRequireAcceptingUserToMatchInvitedUserEnabled"),
+                "legacy_auth": data.get("isLegacyAuthProtocolsEnabled")}
 
     def _forwarding(self) -> list[dict]:
         internal = {d["name"] for d in self.snap["tenant"]["domains"]}
         mailboxes = [u for u in self.snap["users"] if u["enabled"] and u["has_mailbox"]][: self.max_mailboxes]
 
-        def external_rules(user: dict) -> list[dict]:
-            found = []
+        def external_rules(user: dict) -> tuple[list[dict], list[dict]]:
+            found, hiding = [], []
             for rule in self.graph.get_all(f"/users/{user['id']}/mailFolders/inbox/messageRules"):
                 if not rule.get("isEnabled", True):
                     continue
+                why = _hides_mail(rule)
+                if why:
+                    hiding.append({"user": f"{user['name']} ({user['upn']})", "rule": rule.get("displayName", ""),
+                                   "why": why})
                 actions = rule.get("actions") or {}
                 targets = [
                     r["emailAddress"]["address"]
@@ -293,18 +417,22 @@ class Collector:
                 if outside:
                     found.append({"user": f"{user['name']} ({user['upn']})", "rule": rule.get("displayName", ""),
                                   "targets": outside})
-            return found
+            return found, hiding
 
         results = self._per_user(external_rules, mailboxes, skip_missing=True)
         self.snap["mailboxes_checked"] = len(results)
-        return [rule for _, rules in results for rule in rules]
+        self.snap["hiding_rules"] = [rule for _, (_, hiding) in results for rule in hiding]
+        return [rule for _, (rules, _) in results for rule in rules]
 
     def _devices(self) -> list[dict]:
         return [
             {"name": d.get("deviceName", ""), "os": d.get("operatingSystem", ""),
-             "compliance": d.get("complianceState", "unknown"), "user": d.get("userPrincipalName")}
+             "compliance": d.get("complianceState", "unknown"), "user": d.get("userPrincipalName"),
+             "encrypted": d.get("isEncrypted"), "jailbroken": str(d.get("jailBroken") or "").lower() == "true",
+             "last_sync": d.get("lastSyncDateTime")}
             for d in self.graph.iter_all("/deviceManagement/managedDevices", {
-                "$select": "deviceName,operatingSystem,complianceState,userPrincipalName"})
+                "$select": "deviceName,operatingSystem,complianceState,userPrincipalName,isEncrypted,jailBroken,"
+                           "lastSyncDateTime"})
         ]
 
     def _secure_score(self) -> dict:
@@ -312,6 +440,21 @@ class Collector:
         if not scores:
             return {"current": 0, "max": 0}
         return {"current": float(scores[0].get("currentScore") or 0), "max": float(scores[0].get("maxScore") or 0)}
+
+    def _score_actions(self) -> list[dict]:
+        """Microsoft's own Secure Score recommendations that still have points to gain, biggest first."""
+        latest = self.graph.get("/security/secureScores", {"$top": "1"}).get("value", [])
+        done = {c.get("controlName"): float(c.get("score") or 0) for c in (latest[0].get("controlScores") or [])} \
+            if latest else {}
+        actions = []
+        for p in self.graph.get_all("/security/secureScoreControlProfiles"):
+            if p.get("deprecated"):
+                continue
+            gap = float(p.get("maxScore") or 0) - done.get(p.get("id"), 0.0)
+            if gap > 0:
+                actions.append({"title": p.get("title") or p.get("id", ""), "points": round(gap, 1),
+                                "url": p.get("actionUrl")})
+        return sorted(actions, key=lambda a: -a["points"])[:SCORE_ACTIONS]
 
     def _dns(self) -> list[dict]:
         custom = [d["name"] for d in self.snap["tenant"]["domains"] if not d["name"].endswith(".onmicrosoft.com")]

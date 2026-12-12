@@ -54,6 +54,20 @@ checks:
       - "Before switching it on, check the sign-in logs (filter Client app = legacy) for printers or scanners that still send email this way, and move them to a supported method."
     learn_more: https://learn.microsoft.com/entra/identity/conditional-access/policy-block-legacy-authentication
 
+  MFA-004:
+    title: Text message as the only MFA
+    category: Sign-in & MFA
+    severity: medium
+    why: >-
+      Codes sent by text message or phone call are the weakest kind of MFA. Fraudsters can move a phone number
+      to their own SIM (a SIM swap) or trick people into reading out the code. The Authenticator app or a passkey
+      can't be stolen that way. Microsoft recommends moving away from text messages.
+    fix:
+      - "Ask each person listed to open aka.ms/mysecurityinfo, add the Microsoft Authenticator app (or a passkey) and set it as their default sign-in method."
+      - "Start with admins: an admin account protected only by text messages is a prime target."
+      - "Once everyone has moved, switch off SMS and voice call in the Microsoft Entra admin center > Entra ID > Authentication methods > Policies."
+    learn_more: https://learn.microsoft.com/entra/identity/authentication/concept-authentication-methods-manage
+
   ADM-001:
     title: Admins without MFA
     category: Admin & apps
@@ -105,6 +119,59 @@ checks:
       - "Give the Application Developer role to the few people who really need it."
     learn_more: https://learn.microsoft.com/entra/identity/role-based-access-control/delegate-app-roles
 
+  ADM-005:
+    title: Admins using everyday accounts
+    category: Admin & apps
+    severity: medium
+    why: >-
+      An admin account that also reads email every day is exposed to every phishing message that arrives. If
+      someone clicks the wrong link, the attacker gets admin powers over the whole tenant, not just one mailbox.
+    fix:
+      - "Create a separate admin account for each admin (for example admin.priya@yourcompany.com) with no license and no mailbox, and protect it with the Authenticator app or a passkey."
+      - "Move the admin roles to the new account: Microsoft 365 admin center > Users > Active users > select the user > Roles."
+      - "Keep using the normal account for email and daily work, and sign in with the admin account only to change settings."
+    learn_more: https://learn.microsoft.com/microsoft-365/admin/add-users/about-admin-roles
+
+  ADM-006:
+    title: No way to request app approval
+    category: Admin & apps
+    severity: low
+    why: >-
+      Once staff can no longer approve outside apps themselves, they need a way to ask for the ones they really
+      need. Without it, people give up or find riskier workarounds, such as personal accounts.
+    fix:
+      - "Microsoft Entra admin center > Entra ID > Enterprise apps > Consent and permissions > Admin consent settings: set 'Users can request admin consent to apps they are unable to consent to' to Yes."
+      - "Choose who reviews requests (usually your IT admin) and turn on email notifications."
+    learn_more: https://learn.microsoft.com/entra/identity/enterprise-apps/configure-admin-consent-workflow
+
+  APP-001:
+    title: App passwords expiring or expired
+    category: Admin & apps
+    severity: medium
+    why: >-
+      Apps your company registered (an accounting connector, a website form, a backup tool) sign in with a
+      password called a client secret, or a certificate. When it expires, the connection silently stops working.
+      Passwords that last for years are risky too: if one leaks, it keeps working.
+    fix:
+      - "Microsoft Entra admin center > Entra ID > App registrations > All applications: open each app listed, then Certificates & secrets."
+      - "For one that's about to expire: add a new secret, update the system that uses it, then delete the old one."
+      - "Delete expired secrets and certificates that nothing uses any more, and keep new secrets to 12 months or less."
+    learn_more: https://learn.microsoft.com/entra/identity-platform/how-to-add-credentials
+
+  APP-002:
+    title: Outside apps with access to email or files
+    category: Admin & apps
+    severity: high
+    why: >-
+      When someone approves an app, it can keep reading mail or files long after they've forgotten about it.
+      Attackers send fake "approve this app" links (consent phishing) because it gives them access even after
+      a password change, and MFA doesn't stop it.
+    fix:
+      - "Microsoft Entra admin center > Entra ID > Enterprise apps > All applications: open each app listed and check Permissions."
+      - "If nobody recognises or uses an app, delete it (Properties > Delete), then check the sign-in logs of the people who approved it."
+      - "Stop this happening again: allow staff to approve only apps from verified publishers (see 'Staff approving outside apps')."
+    learn_more: https://learn.microsoft.com/defender-office-365/detect-and-remediate-illicit-consent-grants
+
   ACC-001:
     title: Inactive accounts
     category: Accounts & guests
@@ -141,6 +208,30 @@ checks:
       - "Remove the guests listed who no longer need access (Microsoft 365 admin center > Users > Guest users)."
       - "Review guests every quarter. With Entra ID P2 you can automate this with access reviews."
     learn_more: https://learn.microsoft.com/entra/identity/users/clean-up-stale-guest-accounts
+
+  ACC-004:
+    title: Guests can see your whole directory
+    category: Accounts & guests
+    severity: medium
+    why: >-
+      Guests (outside partners invited to Teams or files) can be set up to see the same directory as staff:
+      everyone's name, job title, groups and who the admins are. If a guest account is hacked, that's a
+      ready-made target list for phishing.
+    fix:
+      - "Microsoft Entra admin center > Entra ID > External Identities > External collaboration settings."
+      - "Under Guest user access, choose 'Guest user access is restricted to properties and memberships of their own directory objects (most restrictive)'."
+    learn_more: https://learn.microsoft.com/entra/external-id/external-collaboration-settings-configure
+
+  ACC-005:
+    title: Staff can create new tenants
+    category: Accounts & guests
+    severity: low
+    why: >-
+      By default any staff member can create a brand new Microsoft 365 organisation. Company data put there sits
+      outside your security settings, backups and audits, and you may not even know it exists.
+    fix:
+      - "Microsoft Entra admin center > Entra ID > Users > User settings: set 'Restrict non-admin users from creating tenants' to Yes, then Save."
+    learn_more: https://learn.microsoft.com/entra/fundamentals/users-default-permissions
 
   EML-001:
     title: SPF record
@@ -191,6 +282,20 @@ checks:
       - "Block automatic forwarding to outside addresses in the outbound spam policy (Microsoft Defender portal), allowing only people who really need it."
     learn_more: https://learn.microsoft.com/defender-office-365/outbound-spam-policies-external-email-forwarding
 
+  EML-005:
+    title: Inbox rules that hide or delete email
+    category: Email security
+    severity: high
+    why: >-
+      After breaking into a mailbox, attackers add rules that delete or bury emails about invoices, payments or
+      "your account was hacked", so the real owner never sees the replies to the fake bank details they sent.
+      A rule like this is a strong sign the mailbox is compromised.
+    fix:
+      - "Ask each person listed whether they made the rule. If not, treat the account as hacked: reset the password, sign out all sessions and check their MFA methods."
+      - "Delete the rule: Outlook on the web > Settings > Mail > Rules."
+      - "Warn your finance team and any customers who may have received changed bank details by email."
+    learn_more: https://learn.microsoft.com/defender-office-365/detect-and-remediate-outlook-rules-forms-attack
+
   SHR-001:
     title: "'Anyone' sharing links"
     category: Sharing
@@ -201,6 +306,40 @@ checks:
     fix:
       - "SharePoint admin center > Policies > Sharing: move the SharePoint and OneDrive slider down to 'New and existing guests', so outsiders must sign in."
       - "If you really need Anyone links, make them expire after a few days."
+    learn_more: https://learn.microsoft.com/sharepoint/turn-external-sharing-on-or-off
+
+  SHR-002:
+    title: Guests can reshare your files
+    category: Sharing
+    severity: medium
+    why: >-
+      When guests can share your files on, a document you sent to one partner can be passed to people you never
+      approved, and you lose track of who has it.
+    fix:
+      - "SharePoint admin center > Policies > Sharing > More external sharing settings: untick 'Allow guests to share items they don't own', then Save."
+    learn_more: https://learn.microsoft.com/sharepoint/turn-external-sharing-on-or-off
+
+  SHR-003:
+    title: SharePoint allows old sign-in apps
+    category: Sharing
+    severity: medium
+    why: >-
+      Old apps that don't use modern sign-in can't do MFA. Even if you've blocked them elsewhere, SharePoint and
+      OneDrive have their own switch, and leaving it on is a side door into your files.
+    fix:
+      - "SharePoint admin center > Policies > Access control > Apps that don't use modern authentication: choose Block access, then Save."
+      - "Very old Office versions (2010 and earlier) will stop opening files directly from SharePoint, so update them first."
+    learn_more: https://learn.microsoft.com/powershell/module/microsoft.online.sharepoint.powershell/set-spotenant
+
+  SHR-004:
+    title: Sharing invitations can be accepted by anyone
+    category: Sharing
+    severity: low
+    why: >-
+      If a sharing invitation can be accepted with any account, a forwarded invitation lets someone you never
+      invited open the file under their own name.
+    fix:
+      - "SharePoint admin center > Policies > Sharing > More external sharing settings: tick 'Guests must sign in using the same account to which sharing invitations are sent', then Save."
     learn_more: https://learn.microsoft.com/sharepoint/turn-external-sharing-on-or-off
 
   LIC-001:
@@ -248,6 +387,46 @@ checks:
       - "Then require compliant devices in Conditional Access, so devices that fail can't open company data."
     learn_more: https://learn.microsoft.com/mem/intune/protect/device-compliance-get-started
 
+  DEV-002:
+    title: Devices without encryption
+    category: Devices
+    severity: high
+    plan_note: Needs Microsoft Intune (included in Business Premium).
+    why: >-
+      A laptop without disk encryption gives up every file on it to whoever finds or steals it: they just take
+      out the disk. With BitLocker or FileVault switched on, a lost laptop is only a lost laptop.
+    fix:
+      - "Intune admin center > Endpoint security > Disk encryption: create a BitLocker policy for Windows and a FileVault policy for macOS, assigned to all devices."
+      - "Add 'Require encryption' to your compliance policies, so unencrypted devices are flagged."
+    learn_more: https://learn.microsoft.com/mem/intune/protect/encrypt-devices
+
+  DEV-003:
+    title: Rooted or jailbroken phones
+    category: Devices
+    severity: high
+    plan_note: Needs Microsoft Intune (included in Business Premium).
+    why: >-
+      Rooting (Android) or jailbreaking (iPhone) switches off the phone's built-in security, so any app installed
+      on it can read the company email and files stored there.
+    fix:
+      - "Talk to the person listed and remove company data from the device: Intune admin center > Devices > select the device > Retire."
+      - "In your compliance policies for iOS and Android, set 'Jailbroken devices' or 'Rooted devices' to Block, and require compliant devices in Conditional Access."
+    learn_more: https://learn.microsoft.com/mem/intune/protect/device-compliance-get-started
+
+  DEV-004:
+    title: Devices not seen for 30 days
+    category: Devices
+    severity: low
+    plan_note: Needs Microsoft Intune (included in Business Premium).
+    why: >-
+      A device that hasn't checked in for a month is often lost, replaced or belongs to someone who left. It may
+      still hold company email and files, and it isn't getting security updates or policy changes.
+    fix:
+      - "Ask the people listed where the device is."
+      - "For devices that are lost or no longer used: Intune admin center > Devices > select the device > Retire (or Wipe if it's lost)."
+      - "Set up device clean-up rules (Devices > Device clean-up rules) so old devices are removed automatically."
+    learn_more: https://learn.microsoft.com/mem/intune/remote-actions/devices-wipe
+
   GEN-001:
     title: Microsoft Secure Score
     category: Overview
@@ -258,3 +437,16 @@ checks:
     fix:
       - "Open security.microsoft.com/securescore and work through the recommended actions, starting with the highest impact."
     learn_more: https://learn.microsoft.com/defender-xdr/microsoft-secure-score
+
+
+  GEN-002:
+    title: Microsoft's top recommendations
+    category: Overview
+    severity: info
+    why: >-
+      Microsoft Secure Score lists every security setting Microsoft recommends for your tenant, with points for
+      each. These are the ones that would raise your score the most, straight from Microsoft.
+    fix:
+      - "Open security.microsoft.com/securescore > Recommended actions and start with the actions listed here."
+      - "Many overlap with problems in this report, so fixing those raises your Secure Score too."
+    learn_more: https://learn.microsoft.com/defender-xdr/microsoft-secure-score-improvement-actions

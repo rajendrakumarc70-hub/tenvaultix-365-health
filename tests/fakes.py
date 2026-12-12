@@ -88,19 +88,43 @@ def tenant_routes(premium: bool = True) -> dict:
         "/policies/identitySecurityDefaultsEnforcementPolicy": {"isEnabled": not premium},
         "/policies/authorizationPolicy": {
             "allowInvitesFrom": "everyone",
+            "guestUserRoleId": "a0b1b346-4d3e-4e8b-98f8-753987be4970",
             "defaultUserRolePermissions": {
                 "allowedToCreateApps": False,
+                "allowedToCreateTenants": False,
                 "permissionGrantPoliciesAssigned": ["ManagePermissionGrantsForSelf.microsoft-user-default-low"]}},
-        "/admin/sharepoint/settings": {"sharingCapability": "externalUserSharingOnly"},
+        "/admin/sharepoint/settings": {"sharingCapability": "externalUserSharingOnly",
+                                       "isResharingByExternalUsersEnabled": False,
+                                       "isRequireAcceptingUserToMatchInvitedUserEnabled": True,
+                                       "isLegacyAuthProtocolsEnabled": True},
         "/users/u1/mailFolders/inbox/messageRules": [],
         "/users/u2/mailFolders/inbox/messageRules": [
             {"displayName": "Send to home", "isEnabled": True,
              "actions": {"forwardTo": [{"emailAddress": {"address": "bob.home@mail.example"}}]}},
+            {"displayName": "..", "isEnabled": True, "conditions": {"bodyOrSubjectContains": ["Invoice", "team lunch"]},
+             "actions": {"moveToFolder": "AAMkRSS", "markAsRead": True}},
+            {"displayName": "Newsletters", "isEnabled": True, "conditions": {"senderContains": ["news@"]},
+             "actions": {"moveToFolder": "AAMkNews", "markAsRead": True}},
             {"displayName": "Team copy", "isEnabled": True,
              "actions": {"redirectTo": [{"emailAddress": {"address": "ada@contoso.example"}}]}},
         ],
         "/users/u3/mailFolders/inbox/messageRules": GraphError(404, "MailboxNotEnabledForRESTAPI", "No mailbox"),
-        "/security/secureScores": {"value": [{"currentScore": 45.0, "maxScore": 90.0}]},
+        "/security/secureScores": {"value": [{"currentScore": 45.0, "maxScore": 90.0, "controlScores": [
+            {"controlName": "AdminMFAV2", "score": 10.0}, {"controlName": "MFARegistrationV2", "score": 2.0}]}]},
+        "/security/secureScoreControlProfiles": [
+            {"id": "AdminMFAV2", "title": "Ensure multifactor authentication is enabled for all users in administrative roles", "maxScore": 10.0},
+            {"id": "MFARegistrationV2", "title": "Ensure all users can complete multifactor authentication", "maxScore": 9.0},
+            {"id": "OldControl", "title": "Retired recommendation", "maxScore": 5.0, "deprecated": True}],
+        "/policies/adminConsentRequestPolicy": {"isEnabled": False},
+        "/applications": [
+            {"displayName": "Accounts sync", "passwordCredentials": [
+                {"displayName": "sync", "startDateTime": ago(340), "endDateTime": ago(-10)}], "keyCredentials": []}],
+        "/oauth2PermissionGrants": [
+            {"clientId": "sp-pdf", "consentType": "Principal", "principalId": "u2", "scope": "openid profile Mail.Read Files.ReadWrite.All"},
+            {"clientId": "sp-ms", "consentType": "AllPrincipals", "scope": "Mail.Read User.Read"},
+            {"clientId": "sp-cal", "consentType": "AllPrincipals", "scope": "Calendars.Read User.Read"}],
+        "/servicePrincipals/sp-pdf": {"displayName": "PDF Helper", "appOwnerOrganizationId": "33333333-0000-0000-0000-000000000000"},
+        "/servicePrincipals/sp-ms": {"displayName": "Microsoft Teams", "appOwnerOrganizationId": "f8cdef31-a31e-4b4a-93e4-5f571e91255a"},
     }
     if premium:
         routes.update({
@@ -112,8 +136,9 @@ def tenant_routes(premium: bool = True) -> dict:
                 {"id": "g1", "signInActivity": {"lastSignInDateTime": ago(120)}},
             ],
             "/reports/authenticationMethods/userRegistrationDetails": [
-                {"id": "u1", "isMfaRegistered": True}, {"id": "u2", "isMfaRegistered": False},
-                {"id": "u3", "isMfaRegistered": True}],
+                {"id": "u1", "isMfaRegistered": True, "methodsRegistered": ["microsoftAuthenticatorPush", "mobilePhone"]},
+                {"id": "u2", "isMfaRegistered": False, "methodsRegistered": []},
+                {"id": "u3", "isMfaRegistered": True, "methodsRegistered": ["mobilePhone"]}],
             "/identity/conditionalAccess/policies": [
                 {"displayName": "MFA for everyone", "state": "enabled",
                  "conditions": {"users": {"includeUsers": ["All"]}, "applications": {"includeApplications": ["All"]},
@@ -121,9 +146,11 @@ def tenant_routes(premium: bool = True) -> dict:
                  "grantControls": {"builtInControls": ["mfa"]}}],
             "/deviceManagement/managedDevices": [
                 {"deviceName": "LT-1", "operatingSystem": "Windows", "complianceState": "compliant",
-                 "userPrincipalName": "ada@contoso.example"},
+                 "userPrincipalName": "ada@contoso.example", "isEncrypted": True, "jailBroken": "False",
+                 "lastSyncDateTime": ago(1)},
                 {"deviceName": "LT-2", "operatingSystem": "Windows", "complianceState": "noncompliant",
-                 "userPrincipalName": "bob@contoso.example"}],
+                 "userPrincipalName": "bob@contoso.example", "isEncrypted": False, "jailBroken": "Unknown",
+                 "lastSyncDateTime": ago(41)}],
         })
     else:
         authenticator = {"@odata.type": "#microsoft.graph.microsoftAuthenticatorAuthenticationMethod"}

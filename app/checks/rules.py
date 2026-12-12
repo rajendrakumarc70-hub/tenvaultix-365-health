@@ -16,6 +16,11 @@ INACTIVE_DAYS = 90
 NEEDS_P1 = "Needs Microsoft Entra ID P1, which comes with Microsoft 365 Business Premium (or E3/E5)."
 LEGACY_CLIENTS = {"exchangeActiveSync", "other"}
 NONCOMPLIANT = {"noncompliant", "conflict", "error"}
+GUEST_SAME_AS_MEMBERS = "a0b1b346-4d3e-4e8b-98f8-753987be4970"
+GUEST_RESTRICTED = "2af84b1e-32c8-42b7-82bc-daa82404023b"
+EXPIRY_WARNING_DAYS = 30
+LONG_SECRET_DAYS = 730
+DEVICE_SILENT_DAYS = 30
 
 
 @dataclass
@@ -194,6 +199,27 @@ def legacy_auth_blocked(snap: dict) -> Outcome:
     return Outcome("fail", summary, evidence)
 
 
+@rule("MFA-004", "users", "mfa")
+def phone_only_mfa(snap: dict) -> Outcome:
+    holders = admin_roles(snap)
+    known = [u for u in snap["users"] if u["enabled"] and u["type"] == "Member" and u.get("mfa")
+             and u.get("mfa_methods") is not None]
+    if not known:
+        return Outcome("info", "Microsoft didn't tell us which MFA methods people use, so we couldn't check this.")
+    weak = [u for u in known if u["mfa_methods"] and set(u["mfa_methods"]) <= {"phone"}]
+    if not weak:
+        return Outcome("pass", "Everyone with MFA has something stronger than a text message, such as the "
+                               "Authenticator app.")
+    admins = [u for u in weak if u["id"] in holders]
+    evidence = [_who(u) + (f": admin ({', '.join(holders[u['id']])})" if u["id"] in holders else "") for u in weak]
+    summary = (f"{_plural(len(weak), 'person', 'people')} only {_verb(len(weak), 'has', 'have')} text message or "
+               "phone call codes for MFA. Fraudsters can steal these with a SIM swap.")
+    if admins:
+        return Outcome("fail", summary + f" {_plural(len(admins), 'of them is an admin', 'of them are admins')}.",
+                       evidence)
+    return Outcome("warn", summary, evidence)
+
+
 # ---------------------------------------------------------------- admins & apps
 
 @rule("ADM-001", "users", "roles", "mfa")
@@ -254,6 +280,90 @@ def users_register_apps(snap: dict) -> Outcome:
     return Outcome("pass", "Only admins and app developers can register apps.")
 
 
+@rule("ADM-005", "users", "roles")
+def admins_with_mailboxes(snap: dict) -> Outcome:
+    holders = admin_roles(snap)
+    admins = [u for u in snap["users"] if u["id"] in holders and u["enabled"]]
+    if not admins:
+        return Outcome("info", "We didn't find any active admin accounts.")
+    daily = [u for u in admins if u["has_mailbox"]]
+    if not daily:
+        return Outcome("pass", "Admin roles are on separate accounts that aren't used for everyday email.")
+    return Outcome(
+        "warn",
+        f"{_plural(len(daily), 'admin account')} {_verb(len(daily), 'is', 'are')} also used for everyday email. "
+        "One convincing phishing email to that inbox could hand over the whole tenant.",
+        [f"{_who(u)}: {', '.join(holders[u['id']])}" for u in daily],
+    )
+
+
+@rule("ADM-006", "admin_consent", "authorization_policy")
+def admin_consent_requests(snap: dict) -> Outcome:
+    perms = snap["authorization_policy"].get("defaultUserRolePermissions") or {}
+    open_consent = any(p.endswith("microsoft-user-default-legacy")
+                       for p in perms.get("permissionGrantPoliciesAssigned") or [])
+    if open_consent:
+        return Outcome("info", "Not needed yet: staff can approve apps themselves (see 'Staff approving outside "
+                               "apps'). Turn this on when you restrict that.")
+    if snap["admin_consent"]["enabled"]:
+        return Outcome("pass", "Staff can ask an admin to approve an app they need.")
+    return Outcome("warn", "Staff who need an app have no way to ask an admin to approve it, so they may look for "
+                           "workarounds outside your control.")
+
+
+@rule("APP-001", "app_credentials")
+def app_credentials(snap: dict) -> Outcome:
+    creds = snap["app_credentials"]
+    if not creds:
+        return Outcome("pass", "Your company's own apps have no passwords or certificates that need watching.")
+    expired, soon, long_lived = [], [], []
+    for c in creds:
+        left = -_days_since(snap, c["ends"]) if c.get("ends") else None
+        label = f"{c['app']}: {c['kind']}" + (f" '{c['name']}'" if c["name"] else "")
+        ends = _parse(c.get("ends"))
+        if left is None:
+            continue
+        if left < 0:
+            expired.append(f"{label} expired on {ends:%d %b %Y}")
+        elif left <= EXPIRY_WARNING_DAYS:
+            soon.append(f"{label} expires on {ends:%d %b %Y} ({_plural(left, 'day')} left)")
+        elif c["kind"] == "secret" and c.get("starts") and (ends - _parse(c["starts"])).days > LONG_SECRET_DAYS:
+            long_lived.append(f"{label} is valid until {ends:%d %b %Y}, more than two years")
+    if not (expired or soon or long_lived):
+        return Outcome("pass", f"None of the {_plural(len(creds), 'app password or certificate', 'app passwords and certificates')} "
+                               "has expired or is about to.")
+    parts = []
+    if soon:
+        parts.append(f"{_plural(len(soon), 'app password or certificate', 'app passwords or certificates')} "
+                     f"will expire within {EXPIRY_WARNING_DAYS} days, and whatever uses {_verb(len(soon), 'it', 'them')} will stop working")
+    if expired:
+        parts.append(f"{len(expired)} expired {_verb(len(expired), 'one is', 'ones are')} still listed")
+    if long_lived:
+        parts.append(f"{len(long_lived)} {_verb(len(long_lived), 'password lasts', 'passwords last')} more than two years")
+    return Outcome("warn", "; ".join(parts).capitalize() + ".", soon + expired + long_lived)
+
+
+@rule("APP-002", "app_consents")
+def risky_app_consents(snap: dict) -> Outcome:
+    apps = snap["app_consents"]
+    if not apps:
+        return Outcome("pass", "No outside apps have been allowed to read your company's email or files.")
+
+    def line(a: dict) -> str:
+        who = "everyone (approved by an admin)" if a["everyone"] else _plural(a["people"], "person", "people")
+        publisher = (f"verified publisher {a['publisher']}" if a["verified"] else
+                     f"unverified publisher{' ' + a['publisher'] if a['publisher'] else ''}")
+        return f"{a['app']} ({publisher}): can {', '.join(a['can'])} for {who}"
+
+    unverified = [a for a in apps if not a["verified"]]
+    if unverified:
+        return Outcome("fail", f"{_plural(len(unverified), 'app')} from {_verb(len(unverified), 'an unverified publisher', 'unverified publishers')} "
+                               "can read or change company email, files or accounts. Attackers trick staff into "
+                               "approving apps like this.", [line(a) for a in apps])
+    return Outcome("warn", f"{_plural(len(apps), 'outside app')} can read or change company email, files or "
+                           "accounts. Check you recognise and still use each one.", [line(a) for a in apps])
+
+
 # ---------------------------------------------------------------- accounts & guests
 
 @rule("ACC-001", "users", "activity")
@@ -297,6 +407,30 @@ def stale_guests(snap: dict) -> Outcome:
         f"{INACTIVE_DAYS}+ days but still {_verb(len(stale), 'has', 'have')} access.",
         [f"{_who(u)}: {_idle_text(d)}" for u, d in stale],
     )
+
+
+@rule("ACC-004", "authorization_policy")
+def guest_directory_access(snap: dict) -> Outcome:
+    role = snap["authorization_policy"].get("guestUserRoleId")
+    if role == GUEST_SAME_AS_MEMBERS:
+        return Outcome("fail", "Guests can see everything staff can see in your directory: every person, group and "
+                               "admin. That's a ready-made target list for phishing.")
+    if role == GUEST_RESTRICTED:
+        return Outcome("pass", "Guests can only see their own account.")
+    if role is None:
+        return Outcome("info", "Microsoft didn't report your guest access setting.")
+    return Outcome("pass", "Guests can only look up limited details about other people.")
+
+
+@rule("ACC-005", "authorization_policy")
+def users_create_tenants(snap: dict) -> Outcome:
+    perms = snap["authorization_policy"].get("defaultUserRolePermissions") or {}
+    if perms.get("allowedToCreateTenants") is None:
+        return Outcome("info", "Microsoft didn't report this setting.")
+    if perms["allowedToCreateTenants"]:
+        return Outcome("warn", "Any staff member can create a new Microsoft 365 organisation, outside your control "
+                               "and your security settings.")
+    return Outcome("pass", "Only admins can create new Microsoft 365 organisations.")
 
 
 # ---------------------------------------------------------------- email
@@ -352,6 +486,21 @@ def external_forwarding(snap: dict) -> Outcome:
     )
 
 
+@rule("EML-005", "hiding_rules")
+def hiding_rules(snap: dict) -> Outcome:
+    rules = snap["hiding_rules"]
+    checked = snap.get("mailboxes_checked", 0)
+    if not rules:
+        return Outcome("pass", f"No inbox rules hide or delete emails in a suspicious way "
+                               f"({_plural(checked, 'mailbox', 'mailboxes')} checked).")
+    return Outcome(
+        "fail",
+        f"{_plural(len(rules), 'inbox rule')} quietly {_verb(len(rules), 'hides or deletes', 'hide or delete')} "
+        "emails. This is a common sign of a hacked mailbox, used to hide replies about fake payment requests.",
+        [f"{r['user']}: rule '{r['rule'] or '(no name)'}' {r['why']}" for r in rules],
+    )
+
+
 # ---------------------------------------------------------------- sharing
 
 @rule("SHR-001", "sharepoint")
@@ -366,6 +515,35 @@ def anyone_links(snap: dict) -> Outcome:
             "pass", "Files can only be shared with guests who are already in your tenant."),
         "disabled": Outcome("pass", "Sharing outside the company is turned off."),
     }.get(capability, Outcome("info", f"Sharing setting: {capability}"))
+
+
+def _sharepoint_flag(snap: dict, key: str, bad: bool, *, bad_outcome: Outcome, good: str) -> Outcome:
+    value = snap["sharepoint"].get(key)
+    if value is None:
+        return Outcome("info", "Microsoft didn't report this SharePoint setting.")
+    return bad_outcome if value == bad else Outcome("pass", good)
+
+
+@rule("SHR-002", "sharepoint")
+def guest_resharing(snap: dict) -> Outcome:
+    return _sharepoint_flag(snap, "guest_resharing", True, good="Guests can't share your files on with others.",
+                            bad_outcome=Outcome("warn", "Guests can share your files and folders on with other "
+                                                        "outsiders, so files can spread beyond who you chose."))
+
+
+@rule("SHR-003", "sharepoint")
+def sharepoint_legacy_auth(snap: dict) -> Outcome:
+    return _sharepoint_flag(snap, "legacy_auth", True, good="SharePoint and OneDrive only accept modern sign-in.",
+                            bad_outcome=Outcome("fail", "SharePoint and OneDrive still accept old apps that sign in "
+                                                        "without MFA, a side door into your files."))
+
+
+@rule("SHR-004", "sharepoint")
+def invite_must_match(snap: dict) -> Outcome:
+    return _sharepoint_flag(snap, "invite_must_match", False,
+                            good="Guests must sign in with the same email address the invitation was sent to.",
+                            bad_outcome=Outcome("warn", "A sharing invitation sent to one outside person can be "
+                                                        "accepted with a different account, for example if it's forwarded."))
 
 
 # ---------------------------------------------------------------- licenses
@@ -454,6 +632,61 @@ def device_compliance(snap: dict) -> Outcome:
         return Outcome("warn", f"{len(grace)} of {_plural(len(devices), 'managed device')} will fall out of compliance soon.",
                        [line(d) for d in grace])
     return Outcome("pass", f"{_all_of(len(devices), 'managed device', 'meets', 'meet')} your security rules.")
+
+
+@rule("DEV-002", "devices")
+def device_encryption(snap: dict) -> Outcome:
+    devices = [d for d in snap["devices"] if d.get("encrypted") is not None]
+    if not devices:
+        return Outcome("info", "No managed devices reported their encryption status.")
+    plain = [d for d in devices if d["encrypted"] is False]
+    if not plain:
+        return Outcome("pass", f"{_all_of(len(devices), 'managed device', 'is', 'are')} encrypted.")
+    return Outcome("fail", f"{len(plain)} of {_plural(len(devices), 'managed device')} "
+                           f"{_verb(len(plain), 'isn', 'aren')}'t encrypted. If one is lost or stolen, anyone can "
+                           "read the files on it.",
+                   [f"{d['name']} ({d['os']}), {d['user'] or 'no user'}" for d in plain])
+
+
+@rule("DEV-003", "devices")
+def jailbroken_devices(snap: dict) -> Outcome:
+    broken = [d for d in snap["devices"] if d.get("jailbroken")]
+    if not snap["devices"]:
+        return Outcome("info", "No devices are enrolled in Intune.")
+    if not broken:
+        return Outcome("pass", "No managed phone or tablet has had its security protections removed.")
+    return Outcome("fail", f"{_plural(len(broken), 'device')} {_verb(len(broken), 'is', 'are')} rooted or "
+                           "jailbroken: the phone's own security has been switched off, so any app on it can "
+                           "read company data.",
+                   [f"{d['name']} ({d['os']}), {d['user'] or 'no user'}" for d in broken])
+
+
+@rule("DEV-004", "devices")
+def silent_devices(snap: dict) -> Outcome:
+    seen = [d for d in snap["devices"] if d.get("last_sync")]
+    if not seen:
+        return Outcome("info", "No managed devices reported when they last checked in.")
+    silent = [(d, _days_since(snap, d["last_sync"])) for d in seen]
+    silent = [(d, days) for d, days in silent if days is not None and days >= DEVICE_SILENT_DAYS]
+    if not silent:
+        return Outcome("pass", f"Every managed device has checked in during the last {DEVICE_SILENT_DAYS} days.")
+    n = len(silent)
+    return Outcome("warn", f"{_plural(n, 'device')} {_verb(n, 'hasn', 'haven')}'t checked in for {DEVICE_SILENT_DAYS}+ "
+                           f"days. {_verb(n, 'It may be', 'They may be')} lost, replaced or sitting in a drawer with "
+                           f"company data on {_verb(n, 'it', 'them')}.",
+                   [f"{d['name']} ({d['os']}), {d['user'] or 'no user'}: last seen {days} days ago"
+                    for d, days in sorted(silent, key=lambda x: -x[1])])
+
+
+@rule("GEN-002", "score_actions")
+def score_actions(snap: dict) -> Outcome:
+    actions = snap["score_actions"]
+    if not actions:
+        return Outcome("info", "You've completed every Secure Score recommendation Microsoft scores today.")
+    total = sum(a["points"] for a in actions)
+    return Outcome("info", f"Microsoft's top {_plural(len(actions), 'recommendation')} for your tenant would add "
+                           f"about {total:.0f} Secure Score points.",
+                   [f"{a['title']} (+{a['points']:g} points)" for a in actions])
 
 
 @rule("GEN-001", "secure_score")

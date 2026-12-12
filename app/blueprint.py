@@ -66,6 +66,22 @@ NOTES = {
     "LIC-003": {"fail": "{inactive_licensed|desk nobody has|desks nobody has} sat at for 90 days."},
     "DEV-001": {"fail": "{devices_bad|device breaks|devices break} the building rules.",
                 "warn": "{devices_grace|device|devices} will break the rules soon."},
+    "MFA-004": {"fail": "An admin's lock opens with a code sent by text message, which thieves can copy (SIM swap).",
+                "warn": "Some locks open with a code sent by text message, which thieves can copy (SIM swap)."},
+    "ADM-005": {"warn": "Master keys are carried on everyday key rings: admins read email on admin accounts."},
+    "ADM-006": {"warn": "Staff have no way to ask for a new key, so they may find their own."},
+    "APP-001": {"warn": "Some service keys have expired or will expire soon (app passwords)."},
+    "APP-002": {"fail": "An unknown outside app holds keys to the mailroom and file room.",
+                "warn": "Outside apps hold keys to the mailroom and file room. Check you know them all."},
+    "ACC-004": {"fail": "Visitors can read the whole staff directory."},
+    "ACC-005": {"warn": "Anyone can open a new branch office in the company's name."},
+    "EML-005": {"fail": "Someone set a trap that hides letters about payments before they're read."},
+    "SHR-002": {"warn": "Visitors can hand your files on to other visitors."},
+    "SHR-003": {"fail": "The file room has an old side door that skips the lock."},
+    "SHR-004": {"warn": "A visitor pass sent to one person works for whoever holds it."},
+    "DEV-002": {"fail": "Some laptops would give up every file if stolen (no encryption)."},
+    "DEV-003": {"fail": "A phone with its safety locks removed is used for work."},
+    "DEV-004": {"warn": "Some devices haven't reported in for a month."},
 }
 COUNTED = re.compile(r"\{(\w+)\|([^|}]*)\|([^}]*)\}")
 RANK = {"fail": 3, "warn": 2, "error": 1, "not_available": 1, "pass": 0, "info": 0}
