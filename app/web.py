@@ -24,9 +24,11 @@ from starlette.concurrency import run_in_threadpool
 from starlette.middleware.sessions import SessionMiddleware
 from starlette.responses import PlainTextResponse
 
-from . import azure_costs, blueprint, demo, fixes, licensing, problems, safety, scheduler
+from markupsafe import Markup, escape
+
+from . import ai, azure_costs, blueprint, demo, fixes, licensing, problems, safety, scheduler
 from .auth import LoginError, MicrosoftAuth, consent_error_message, is_consent_admin
-from .checks import results_for_domain, run_checks
+from .checks import catalog, results_for_domain, run_checks
 from .collector import collect
 from .config import GRAPH_PERMISSIONS, Settings, load_settings
 from .db import Store, utcnow
@@ -123,6 +125,50 @@ def _safe_next(value: str | None) -> str:
     return value if value and value.startswith("/") and not value.startswith("//") else "/app"
 
 
+AI_LIST = re.compile(r"^([-•*]|\d+[.)])\s+")
+
+
+def _ai_inline(text: str) -> str:
+    """**bold** and `code` in already-escaped AI text."""
+    text = re.sub(r"\*\*(.+?)\*\*", r"<b>\1</b>", text)
+    return re.sub(r"`([^`]+)`", r"<code>\1</code>", text)
+
+
+def _ai_text(text: str | None) -> Markup:
+    """What the AI wrote, as safe HTML: everything is escaped first, then paragraphs, lists and bold are allowed."""
+    html, items, tag = [], [], ""
+
+    def close_list():
+        nonlocal items, tag
+        if items:
+            html.append(f"<{tag}>" + "".join(f"<li>{i}</li>" for i in items) + f"</{tag}>")
+        items, tag = [], ""
+
+    for block in re.split(r"\n\s*\n", str(escape(text or "")).strip()):
+        para = []
+        for line in (l.strip() for l in block.split("\n")):
+            if not line:
+                continue
+            line = re.sub(r"^#{1,6}\s+(.*)$", r"**\1**", line)
+            marker = AI_LIST.match(line)
+            if marker:
+                if para:
+                    html.append("<p>" + "<br>".join(para) + "</p>")
+                    para = []
+                kind = "ol" if marker[1][0].isdigit() else "ul"
+                if tag and tag != kind:
+                    close_list()
+                tag = kind
+                items.append(_ai_inline(line[marker.end():]))
+            else:
+                close_list()
+                para.append(_ai_inline(line))
+        close_list()
+        if para:
+            html.append("<p>" + "<br>".join(para) + "</p>")
+    return Markup("".join(html))
+
+
 def create_app(settings: Settings | None = None, store: Store | None = None,
                graph_factory: Callable[[str], GraphClient] | None = None, resolver: Resolver | None = None,
                auth: MicrosoftAuth | None = None, tenant_lookup=lookup_m365_tenant,
@@ -130,7 +176,8 @@ def create_app(settings: Settings | None = None, store: Store | None = None,
                delegated_graph: Callable[[str], GraphClient] | None = None,
                credential_check: Callable[[str], None] | None = None,
                arm_factory: Callable[[str], GraphClient] | None = None,
-               app_roles: Callable[[str], list[str]] | None = None) -> FastAPI:
+               app_roles: Callable[[str], list[str]] | None = None,
+               assistant: "ai.Assistant | None" = None) -> FastAPI:
     settings = settings or load_settings()
     store = store or Store(settings.database)
     resolver = resolver or SystemResolver()
@@ -192,6 +239,9 @@ def create_app(settings: Settings | None = None, store: Store | None = None,
     templates.env.filters["day"] = lambda d: d.strftime("%d %b %Y") if d else ""
     templates.env.filters["compact"] = azure_costs.compact
     templates.env.tests["onmicrosoft"] = lambda d: str(d).endswith(".onmicrosoft.com")
+    templates.env.filters["ai_text"] = _ai_text
+    if assistant is None and settings.ai_available:
+        assistant = ai.Assistant()
     domain_limiter = RateLimiter(20, 3600)
     sign_in_problem_limiter = RateLimiter(20, 3600)  # the sign-in return address is public; don't let it flood the log
     app.state.store = store
@@ -684,7 +734,7 @@ def create_app(settings: Settings | None = None, store: Store | None = None,
         return RedirectResponse(f"/app/report/{latest['id']}" if latest else "/app", status_code=303)
 
     @app.get("/app/report/{scan_id}")
-    def report(request: Request, scan_id: int):
+    def report(request: Request, scan_id: int, lang: str = ""):
         user, tenant, role = membership(request)
         if not user:
             return RedirectResponse(f"/login?next=/app/report/{scan_id}", status_code=303)
@@ -693,9 +743,172 @@ def create_app(settings: Settings | None = None, store: Store | None = None,
             return message(request, "Report not found", "This report doesn't exist or isn't yours to see.",
                            status_code=404, actions=[("Go to dashboard", "/app")])
         previous = store.previous_scan(tenant["id"], scan_id)
-        return render(request, "report.html", fixable=list(fixes.FIXES) if role == "owner" else [], **report_context(
-            scan["results"], tenant_name=tenant["name"] or "Your company", scanned_at=scan["started_at"],
-            meta=scan["meta"], previous=previous["results"] if previous else None, scan=scan))
+        state = ai_state(tenant, role)
+        state["language"] = ai_language(tenant, lang)
+        briefing = store.ai_note(tenant["id"], scan_id, "briefing", state["language"]) if state["enabled"] else None
+        return render(request, "report.html", fixable=list(fixes.FIXES) if role == "owner" else [],
+                      ai=state, ai_scan=scan_id if state["enabled"] else None, briefing=briefing,
+                      **report_context(scan["results"], tenant_name=tenant["name"] or "Your company",
+                                       scanned_at=scan["started_at"], meta=scan["meta"],
+                                       previous=previous["results"] if previous else None, scan=scan))
+
+    # ------------------------------------------------------------ AI assistant
+
+    def ai_state(tenant: dict, role: str | None) -> dict:
+        cfg = store.ai_settings(tenant["id"])
+        return {"available": assistant is not None, "enabled": assistant is not None and bool(cfg["enabled"]),
+                "switched_on": bool(cfg["enabled"]), "language": cfg["language"], "languages": ai.LANGUAGES,
+                "owner": role == "owner", "threats": ai.THREAT_CHECKS}
+
+    def member_scan(request: Request, scan_id: int):
+        """(user, tenant, role, scan) when the signed-in person may see this finished scan; scan is None otherwise."""
+        user, tenant, role = membership(request)
+        scan = store.get_scan(scan_id) if tenant and role else None
+        if not (scan and scan["tenant_id"] == tenant["id"] and scan["status"] == "done"):
+            return user, tenant, role, None
+        return user, tenant, role, scan
+
+    def ai_blocked(tenant: dict, kind: str) -> str | None:
+        """Why the AI can't run for this company right now, in plain words; None when it can."""
+        if assistant is None:
+            return "The AI assistant isn't set up on this server yet."
+        if not store.ai_settings(tenant["id"])["enabled"]:
+            return "The AI assistant is switched off for your company. The owner can switch it on in the report."
+        if stopped():
+            return "The AI assistant is paused for maintenance. Please try again later."
+        if store.ai_used_today(tenant["id"], kind) >= ai.DAILY_LIMITS[kind]:
+            return "Your company has reached today's limit for the AI assistant. It resets in 24 hours."
+        return None
+
+    def ai_input(tenant: dict, scan: dict) -> tuple[str, "ai.Masker"]:
+        masker = ai.Masker(scan["meta"].get("domains"))
+        previous = store.previous_scan(tenant["id"], scan["id"])
+        report_text = ai.digest(scan, previous, masker, summary=summarize(scan["results"]),
+                                changes=compare(previous["results"], scan["results"]) if previous else None)
+        return report_text, masker
+
+    def ai_language(tenant: dict, requested: str | None) -> str:
+        return requested if requested in ai.LANGUAGES else store.ai_settings(tenant["id"])["language"]
+
+    def ai_failed(request: Request, tenant: dict, exc: Exception) -> None:
+        if not isinstance(exc, ai.AIError):
+            log.exception("AI assistant crashed for %s", tenant["id"])
+            exc = ai.AIError("The AI assistant hit an unexpected error. It's been logged; please try again.")
+        record("ai", "ai-error", str(exc), tenant["id"])
+        flash(request, str(exc), "warn")
+
+    @app.post("/app/ai/settings")
+    def ai_settings(request: Request, csrf: str = Form(""), enabled: str = Form(""), language: str = Form("en"),
+                    next: str = Form("/app")):
+        user, tenant, role = membership(request)
+        back = _safe_next(next)
+        if role != "owner" or not csrf_ok(request, csrf) or assistant is None:
+            return RedirectResponse(back, status_code=303)
+        on = enabled == "on"
+        store.set_ai_settings(tenant["id"], on, language if language in ai.LANGUAGES else "en", user["email"])
+        log.info("AI assistant %s for %s by %s", "on" if on else "off", tenant["id"], user["email"])
+        flash(request, "The AI assistant is on. It reads your reports with names and email addresses hidden." if on
+              else "The AI assistant is off. Nothing more is sent to it.", "good")
+        return RedirectResponse(back, status_code=303)
+
+    @app.post("/app/report/{scan_id}/briefing")
+    def ai_briefing(request: Request, scan_id: int, csrf: str = Form(""), language: str = Form("")):
+        user, tenant, role, scan = member_scan(request, scan_id)
+        back = RedirectResponse(f"/app/report/{scan_id}#ai", status_code=303)
+        if not scan or not csrf_ok(request, csrf):
+            return back
+        lang = ai_language(tenant, language)
+        if store.ai_note(tenant["id"], scan_id, "briefing", lang):
+            return back
+        blocked = ai_blocked(tenant, "briefing")
+        if blocked:
+            flash(request, blocked, "warn")
+            return back
+        if lang != store.ai_settings(tenant["id"])["language"] and role == "owner":
+            store.set_ai_settings(tenant["id"], True, lang, user["email"])  # the owner's choice becomes the default
+        try:
+            report_text, masker = ai_input(tenant, scan)
+            store.save_ai_note(tenant["id"], scan_id, "briefing", lang, assistant.briefing(report_text, masker, lang),
+                               user["email"])
+        except Exception as exc:  # the report page must still work
+            ai_failed(request, tenant, exc)
+        return RedirectResponse(f"/app/report/{scan_id}?lang={lang}#ai", status_code=303)
+
+    @app.get("/app/report/{scan_id}/ask")
+    def ai_ask_page(request: Request, scan_id: int):
+        user, tenant, role, scan = member_scan(request, scan_id)
+        if not user:
+            return RedirectResponse(f"/login?next=/app/report/{scan_id}/ask", status_code=303)
+        if not scan:
+            return message(request, "Report not found", "This report doesn't exist or isn't yours to see.",
+                           status_code=404, actions=[("Go to dashboard", "/app")])
+        return render(request, "ask.html", scan=scan, tenant_name=tenant["name"] or "Your company",
+                      ai=ai_state(tenant, role), messages=store.ai_messages(tenant["id"], scan_id, user["email"]),
+                      used=store.ai_used_today(tenant["id"], "chat"), limit=ai.DAILY_LIMITS["chat"])
+
+    @app.post("/app/report/{scan_id}/ask")
+    def ai_ask(request: Request, scan_id: int, csrf: str = Form(""), question: str = Form(""),
+               language: str = Form("")):
+        user, tenant, role, scan = member_scan(request, scan_id)
+        back = RedirectResponse(f"/app/report/{scan_id}/ask#latest", status_code=303)
+        if not scan or not csrf_ok(request, csrf):
+            return back
+        question = question.strip()[: ai.MAX_QUESTION]
+        if not question:
+            flash(request, "Type a question first.", "warn")
+            return back
+        blocked = ai_blocked(tenant, "chat")
+        if blocked:
+            flash(request, blocked, "warn")
+            return back
+        try:
+            report_text, masker = ai_input(tenant, scan)
+            history = store.ai_messages(tenant["id"], scan_id, user["email"], limit=2 * ai.HISTORY_TURNS)
+            answer = assistant.answer(report_text, masker, history, question, ai_language(tenant, language))
+            store.add_ai_messages(tenant["id"], scan_id, user["email"], question, answer)
+        except Exception as exc:
+            ai_failed(request, tenant, exc)
+        return back
+
+    def plan_target(request: Request, scan_id: int, check_id: str):
+        user, tenant, role, scan = member_scan(request, scan_id)
+        check = next((r for r in (scan or {}).get("results", []) if r["id"] == check_id
+                      and r["status"] in ("fail", "warn")), None)
+        return user, tenant, role, scan, check
+
+    @app.get("/app/report/{scan_id}/plan/{check_id}")
+    def ai_plan_page(request: Request, scan_id: int, check_id: str, lang: str = ""):
+        user, tenant, role, scan, check = plan_target(request, scan_id, check_id)
+        if not user:
+            return RedirectResponse(f"/login?next=/app/report/{scan_id}/plan/{check_id}", status_code=303)
+        if not check:
+            return message(request, "Nothing to plan here", "This check has no problem in this report, or the report "
+                           "isn't yours to see.", status_code=404, actions=[("Go to dashboard", "/app")])
+        language = ai_language(tenant, lang)
+        return render(request, "plan.html", scan=scan, check=check, ai=ai_state(tenant, role), language=language,
+                      plan=store.ai_note(tenant["id"], scan_id, "plan", f"{check_id}:{language}"),
+                      threat=check_id in ai.THREAT_CHECKS)
+
+    @app.post("/app/report/{scan_id}/plan/{check_id}")
+    def ai_plan(request: Request, scan_id: int, check_id: str, csrf: str = Form(""), language: str = Form("")):
+        user, tenant, role, scan, check = plan_target(request, scan_id, check_id)
+        if not check or not csrf_ok(request, csrf):
+            return RedirectResponse(f"/app/report/{scan_id}", status_code=303)
+        lang = ai_language(tenant, language)
+        page = RedirectResponse(f"/app/report/{scan_id}/plan/{check_id}?lang={lang}", status_code=303)
+        if store.ai_note(tenant["id"], scan_id, "plan", f"{check_id}:{lang}"):
+            return page
+        blocked = ai_blocked(tenant, "plan")
+        if blocked:
+            flash(request, blocked, "warn")
+            return page
+        try:
+            report_text, masker = ai_input(tenant, scan)
+            plan = assistant.plan(report_text, masker, check, catalog()["checks"][check_id], lang)
+            store.save_ai_note(tenant["id"], scan_id, "plan", f"{check_id}:{lang}", plan, user["email"])
+        except Exception as exc:
+            ai_failed(request, tenant, exc)
+        return page
 
     # ------------------------------------------------------------ one-click fixes
 

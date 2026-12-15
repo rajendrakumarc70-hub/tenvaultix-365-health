@@ -1,0 +1,79 @@
+{# The AI assistant on a company's own report: switch on, the briefing, and the way into questions. #}
+{% macro language_select(current, id) -%}
+<label class="sr-only" for="{{ id }}">Language</label>
+<select id="{{ id }}" name="language" class="ai-lang">
+  {% for code, names in ai.languages.items() %}<option value="{{ code }}"{% if code == current %} selected{% endif %}>{{ names[1] }}</option>{% endfor %}
+</select>
+{%- endmacro %}
+<section class="report-section no-print" id="ai">
+  <div class="card ai-card">
+    <div class="ai-head">
+      <span class="ai-badge" aria-hidden="true">AI</span>
+      <div>
+        <h2>Your AI briefing</h2>
+        <p class="muted small">Written by AI from this report, in your language. It explains and suggests; it can't change anything in your Microsoft 365.</p>
+      </div>
+    </div>
+
+    {% if not ai.switched_on %}
+      {% if ai.owner %}
+      <p>Switch on the AI assistant to get a plain-language briefing of every report, answers to your questions, and a step-by-step plan for each problem.</p>
+      <ul class="ai-points">
+        <li>Only this report is sent to the AI: check results and settings, never your email or files.</li>
+        <li>Names and email addresses are replaced with labels such as "Person 3" before sending.</li>
+        <li>It's provided by Anthropic (Claude), who don't use it to train their models. You can switch it off any time.</li>
+      </ul>
+      <form method="post" action="/app/ai/settings" class="ai-row">
+        <input type="hidden" name="csrf" value="{{ csrf }}"><input type="hidden" name="enabled" value="on">
+        <input type="hidden" name="next" value="/app/report/{{ scan.id }}#ai">
+        {{ language_select(ai.language, 'ai-lang-on') }}
+        <button class="btn btn-sky" type="submit">Switch on the AI assistant</button>
+      </form>
+      {% else %}
+      <p class="muted">The AI assistant is switched off for your company. The person who connected your company can switch it on from this report.</p>
+      {% endif %}
+
+    {% elif briefing %}
+      {% set b = briefing.content %}
+      <p class="ai-headline">{{ b.headline }}</p>
+      <p>{{ b.summary }}</p>
+      {% if b.top_actions %}
+      <h3>Do these first</h3>
+      <ol class="ai-actions">
+        {% for a in b.top_actions %}<li><a href="#{{ a.check_id }}"><b>{{ a.action }}</b></a><span>{{ a.why }}</span></li>{% endfor %}
+      </ol>
+      {% endif %}
+      {% if b.changes %}<h3>Since last time</h3><ul>{% for c in b.changes %}<li>{{ c }}</li>{% endfor %}</ul>{% endif %}
+      {% if b.money %}<p class="ai-money">{{ b.money }}</p>{% endif %}
+      {% if b.good_news %}<p class="ai-good">{{ b.good_news }}</p>{% endif %}
+      <div class="ai-row">
+        <a class="btn btn-primary" href="/app/report/{{ scan.id }}/ask">Ask a question about this report</a>
+        <form method="post" action="/app/report/{{ scan.id }}/briefing" class="ai-row" data-busy="Writing…">
+          <input type="hidden" name="csrf" value="{{ csrf }}">
+          {{ language_select(ai.language, 'ai-lang-again') }}
+          <button class="btn btn-ghost btn-sm" type="submit">Show in this language</button>
+        </form>
+      </div>
+      <p class="muted small">Written by AI on {{ briefing.created_at|date }}. Check important steps before acting, or ask the Tenvaultix team.</p>
+
+    {% else %}
+      <p>Get a short briefing of this report: what matters most, what changed, and the three things to do first.</p>
+      <div class="ai-row">
+        <form method="post" action="/app/report/{{ scan.id }}/briefing" class="ai-row" data-busy="Writing your briefing… this takes up to a minute">
+          <input type="hidden" name="csrf" value="{{ csrf }}">
+          {{ language_select(ai.language, 'ai-lang-first') }}
+          <button class="btn btn-sky" type="submit">Write my briefing</button>
+        </form>
+        <a class="btn btn-ghost" href="/app/report/{{ scan.id }}/ask">Ask a question instead</a>
+      </div>
+    {% endif %}
+
+    {% if ai.switched_on and ai.owner %}
+    <form method="post" action="/app/ai/settings" class="ai-off">
+      <input type="hidden" name="csrf" value="{{ csrf }}"><input type="hidden" name="enabled" value="off">
+      <input type="hidden" name="language" value="{{ ai.language }}"><input type="hidden" name="next" value="/app/report/{{ scan.id }}#ai">
+      <button class="link-button small" type="submit">Switch off the AI assistant</button>
+    </form>
+    {% endif %}
+  </div>
+</section>

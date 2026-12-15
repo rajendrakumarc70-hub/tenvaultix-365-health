@@ -1,0 +1,65 @@
+{% extends "base.html" %}
+{% block title %}AI plan: {{ check.title }} · Tenvaultix{% endblock %}
+{% block head %}<meta name="robots" content="noindex">{% endblock %}
+{% block content %}
+{%- set RISK = {'likely_attack': ('bad', 'Likely an attack'), 'suspicious': ('warn', 'Suspicious'), 'probably_fine': ('good', 'Probably fine')} -%}
+<section class="page-head on-dark">
+  <div class="wrap">
+    <span class="eyebrow">{{ 'AI second opinion and fix plan' if threat else 'AI fix plan' }}</span>
+    <h1>{{ check.title }}</h1>
+    <p class="sub">{{ check.summary }}</p>
+  </div>
+</section>
+<div class="wrap narrow">
+  <p class="report-back"><a href="/app/report/{{ scan.id }}#{{ check.id }}">← Back to the report</a></p>
+  {% if not ai.enabled %}
+  <div class="banner warn"><p>{% if not ai.available %}The AI assistant isn't set up on this server yet.{% else %}The AI assistant is switched off for your company.{% if ai.owner %} Switch it on from the report.{% endif %}{% endif %}</p></div>
+  {% elif not plan %}
+  <div class="card">
+    <p>{% if threat %}The AI looks at each item in this finding, says how likely it is to be an attack and why, then writes the steps to take, most urgent first.{% else %}The AI writes the steps for your company in order, what might stop working, how long it takes, and a ready-to-send message for your staff.{% endif %}</p>
+    <form method="post" action="/app/report/{{ scan.id }}/plan/{{ check.id }}" class="ai-row" data-busy="Writing your plan… this takes up to a minute">
+      <input type="hidden" name="csrf" value="{{ csrf }}">
+      <label class="sr-only" for="plan-lang">Language</label>
+      <select id="plan-lang" name="language" class="ai-lang">{% for code, names in ai.languages.items() %}<option value="{{ code }}"{% if code == language %} selected{% endif %}>{{ names[1] }}</option>{% endfor %}</select>
+      <button class="btn btn-sky" type="submit">{{ 'Get a second opinion and plan' if threat else 'Make my plan' }}</button>
+    </form>
+  </div>
+  {% else %}
+  {% set p = plan.content %}
+  {% if threat and p.risk.level in RISK %}
+  <div class="ai-risk risk-{{ RISK[p.risk.level][0] }}">
+    <p class="ai-risk-level">{{ RISK[p.risk.level][1] }}</p>
+    <ul>{% for reason in p.risk.reasons %}<li>{{ reason }}</li>{% endfor %}</ul>
+    {% if p.risk.level == 'likely_attack' %}<p><b>Act today.</b> {% if settings.booking_url or settings.contact_email %}<a href="{{ settings.booking_url or ('mailto:' ~ settings.contact_email ~ '?subject=Urgent:%20possible%20break-in') }}">Contact the Tenvaultix team now</a> if you'd like help.{% endif %}</p>{% endif %}
+  </div>
+  {% endif %}
+  <section class="report-section">
+    <h2>What to do</h2>
+    <ol class="ai-steps">{% for s in p.steps %}<li><b>{{ s.title }}</b><span>{{ s.detail }}</span></li>{% endfor %}</ol>
+    <div class="two-col ai-two">
+      <div class="card"><h3>Who does it</h3><p>{{ p.who }}</p><h3>Time needed</h3><p>{{ p.time_needed }}</p></div>
+      <div class="card"><h3>What might stop working</h3><p>{{ p.could_break }}</p></div>
+    </div>
+  </section>
+  {% if p.staff_message %}
+  <section class="report-section">
+    <h2>Message for your staff</h2>
+    <div class="card">
+      <p class="ai-message">{{ p.staff_message }}</p>
+      <div class="btn-row">
+        <button class="btn btn-ghost btn-sm" type="button" data-copy="{{ p.staff_message }}">Copy the message</button>
+        <a class="btn btn-ghost btn-sm" href="https://wa.me/?text={{ p.staff_message|urlencode }}" target="_blank" rel="noopener">Share on WhatsApp</a>
+      </div>
+    </div>
+  </section>
+  {% endif %}
+  <form method="post" action="/app/report/{{ scan.id }}/plan/{{ check.id }}" class="ai-row" data-busy="Writing…">
+    <input type="hidden" name="csrf" value="{{ csrf }}">
+    <label class="sr-only" for="plan-lang-again">Language</label>
+    <select id="plan-lang-again" name="language" class="ai-lang">{% for code, names in ai.languages.items() %}<option value="{{ code }}"{% if code == language %} selected{% endif %}>{{ names[1] }}</option>{% endfor %}</select>
+    <button class="btn btn-ghost btn-sm" type="submit">Show in this language</button>
+  </form>
+  <p class="muted small">Written by AI from your report on {{ plan.created_at|date }}. Check each step before acting. One-click fixes still ask your admin to approve on Microsoft's own page.</p>
+  {% endif %}
+</div>
+{% endblock %}

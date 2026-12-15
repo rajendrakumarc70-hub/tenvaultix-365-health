@@ -1,0 +1,49 @@
+{% extends "base.html" %}
+{% block title %}Ask about your report · {{ tenant_name }} · Tenvaultix{% endblock %}
+{% block head %}<meta name="robots" content="noindex">{% endblock %}
+{% block content %}
+<section class="page-head on-dark">
+  <div class="wrap">
+    <span class="eyebrow">AI assistant</span>
+    <h1>Ask about your report</h1>
+    <p class="sub">Report from {{ scan.started_at|date }} · answers come from this report only, with names hidden from the AI.</p>
+  </div>
+</section>
+<div class="wrap narrow">
+  <p class="report-back"><a href="/app/report/{{ scan.id }}">← Back to the report</a></p>
+  {% if not ai.enabled %}
+  <div class="banner warn"><p>{% if not ai.available %}The AI assistant isn't set up on this server yet.{% else %}The AI assistant is switched off for your company.{% if ai.owner %} Switch it on from the report.{% endif %}{% endif %}</p></div>
+  {% else %}
+  <div class="ai-chat" aria-live="polite">
+    {% for m in messages %}
+    <div class="bubble {{ m.role }}"{% if loop.last %} id="latest"{% endif %}>
+      <span class="who">{{ 'You' if m.role == 'user' else 'Tenvaultix AI' }}</span>
+      {% if m.role == 'user' %}<p>{{ m.content }}</p>{% else %}{{ m.content|ai_text }}{% endif %}
+    </div>
+    {% else %}
+    <div class="card ai-empty">
+      <p><b>Ask anything about this report.</b> For example:</p>
+      <form method="post" action="/app/report/{{ scan.id }}/ask" class="ai-suggest" data-busy="Thinking…">
+        <input type="hidden" name="csrf" value="{{ csrf }}">
+        {% for q in ["What should I fix first, and why?", "Explain my score in simple words.", "Is anything here a sign that we've been hacked?", "Which problems can I fix myself in under 10 minutes?", "How much money are we wasting, and how do we stop it?"] %}
+        <button class="chip-button" type="submit" name="question" value="{{ q }}">{{ q }}</button>
+        {% endfor %}
+      </form>
+    </div>
+    {% endfor %}
+  </div>
+  <form method="post" action="/app/report/{{ scan.id }}/ask" class="card ai-ask" data-busy="Thinking… this takes a few seconds">
+    <input type="hidden" name="csrf" value="{{ csrf }}">
+    <label for="question"><b>Your question</b></label>
+    <textarea id="question" name="question" rows="3" maxlength="1000" required placeholder="For example: is it safe to turn on security defaults? Will anything stop working?"></textarea>
+    <div class="ai-row">
+      <label class="sr-only" for="ask-lang">Answer language</label>
+      <select id="ask-lang" name="language" class="ai-lang">{% for code, names in ai.languages.items() %}<option value="{{ code }}"{% if code == ai.language %} selected{% endif %}>{{ names[1] }}</option>{% endfor %}</select>
+      <button class="btn btn-sky" type="submit">Ask</button>
+      <span class="muted small">{{ limit - used }} of {{ limit }} questions left today for your company.</span>
+    </div>
+  </form>
+  <p class="muted small">Answers are written by AI from your report. It can make mistakes, so check important steps, or ask the Tenvaultix team. It can't change anything in your Microsoft 365.</p>
+  {% endif %}
+</div>
+{% endblock %}

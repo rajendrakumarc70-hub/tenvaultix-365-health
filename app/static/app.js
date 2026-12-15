@@ -1,5 +1,22 @@
 // Small progressive enhancements. Every page works without JavaScript.
 (function () {
+  // AI forms take a few seconds: show that something is happening and stop double submits.
+  document.addEventListener("submit", function (event) {
+    var form = event.target.closest && event.target.closest("form[data-busy]");
+    if (!form) return;
+    var button = event.submitter || form.querySelector("button[type=submit]");
+    if (form.dataset.sent) { event.preventDefault(); return; }
+    form.dataset.sent = "1";
+    if (button) {
+      if (button.name) {  // keep the clicked button's value, which disabling would drop
+        var keep = document.createElement("input");
+        keep.type = "hidden"; keep.name = button.name; keep.value = button.value;
+        form.appendChild(keep);
+      }
+      button.textContent = form.getAttribute("data-busy");
+      button.disabled = true;
+    }
+  });
   document.addEventListener("click", function (event) {
     var printer = event.target.closest("[data-print]");
     if (printer) {

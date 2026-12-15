@@ -36,6 +36,7 @@ tenant, a scan every week (or every day on higher plans).
 | Web app | `app/web.py`, `app/templates/` | Home page with pricing, free check, sample report, sign-in, connect flow, dashboard, report, team access, disconnect. |
 | Storage | `app/db.py` | SQLite (one file, for development and small installs) or PostgreSQL (`TVX_DATABASE_URL`, for many customers and several app servers), with the same code: tenants, team members, scan findings, console records, sign-in sessions. Disconnecting deletes everything for that tenant. |
 | Scheduler CLI | `app/cli.py` | `scan-due` (run hourly), `scan`, `list`, `set-plan` (recorded in the licence history). |
+| AI assistant (optional) | `app/ai.py`, `app/templates/_ai_card.html`, `ask.html`, `plan.html` | Off until a company's owner switches it on. A plain-language briefing at the top of each report, *Ask about my report* (answers come only from that report), a fix plan with a ready-to-send staff message for every failed check, and a second opinion (likely attack / suspicious / probably fine) on forwarding rules, hidden inbox rules and risky apps. English, Hindi, Telugu, Tamil, Kannada and Marathi. Names, emails and domains are replaced with labels like *Person 3* before anything is sent to Claude (Anthropic) and put back afterwards; it has no tools and can't change anything. Daily limits per company; the emergency stop pauses it too. Needs `ANTHROPIC_API_KEY`. |
 | Sample tenant | `app/demo.py` | "Acme Diagnostics", a made-up company that runs through the real checks for the public sample report. |
 
 ### The checks
@@ -143,6 +144,8 @@ Render runs the app straight from the `Dockerfile`, no other files needed:
    ([guide](docs/AZURE_APP_REGISTRATION.md), step 6).
    Optionally add `TVX_OPS_EMAILS` (your work email) and `TVX_OPS_TENANT_ID` (the Directory (tenant) ID
    on the app registration's Overview page) to open the Tenvaultix console at `/admin`.
+   Optionally add `ANTHROPIC_API_KEY` (from the Claude Console, platform.claude.com, with billing set up) to offer the
+   AI assistant; set `TVX_AI=off` to hide it again without removing the key.
 4. With **Auto-Deploy** on, every push to `main` redeploys.
 
 Free instances sleep after 15 minutes without visitors (the next visit takes about a minute) and their disk is
@@ -267,13 +270,16 @@ python -m app.cli set-plan <tenant-id> business
   visitor address (`X-Forwarded-For` is trusted only from a proxy on a private network, read from the right;
   `TVX_CLIENT_IP_HEADER` names a header the proxy always sets, such as Cloudflare's `CF-Connecting-IP`).
 - The Microsoft client sends its token only to `graph.microsoft.com` and `management.azure.com`.
+- The AI assistant is opt-in per company (owner only). It receives the findings of one report with people's names,
+  emails and the company's domains swapped for labels, never raw directory data or Microsoft tokens. Tenant text is
+  treated as data, not instructions, and the model has no tools, so a booby-trapped rule name can't make it act.
 - Have the privacy page (`app/templates/privacy.html`) reviewed for DPDP (India), GDPR (UK/EU) and the
   other markets you sell in before launch.
 
 ## Not built yet
 
 - Payments (Razorpay for India, Stripe elsewhere) and self-service plan changes
-- Instant email alerts for new critical findings, and the weekly summary email
+- Instant email alerts for new critical findings, and emailing the weekly AI briefing
 - Partner view: all customer tenants on one screen, with the partner's logo on reports
 - Optional "fix it for me" with a separate, write-enabled app that customers opt into
 - Automatically giving access to any Global Administrator of a connected tenant (today the owner adds people)

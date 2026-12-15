@@ -34,6 +34,16 @@
   <p>Reports are kept for {% if settings.keep_reports_days %}{{ (settings.keep_reports_days / 30.4)|round|int }} months; older ones are deleted automatically, except your latest report{% else %}as long as your company stays connected{% endif %}.</p>
   <p>We don't store raw copies of your directory, mailbox settings or logs. Each scan reads them, works out the findings and discards the rest.</p>
 
+  <h2>AI assistant (optional)</h2>
+  <p>The AI assistant is off until the person who connected your company switches it on. When it's on and someone asks for a briefing, a question answered or a fix plan, we send that one report to Anthropic's Claude AI service to write the answer:</p>
+  <ul>
+    <li><strong>What is sent:</strong> the report's check results and settings, and the question typed. Never email content, files or passwords.</li>
+    <li><strong>What is hidden first:</strong> people's names and email addresses, and your company's own domains, are replaced with labels such as "Person 3" before sending. The real names are put back only on our side, when the answer is shown to you.</li>
+    <li><strong>What Anthropic does with it:</strong> processes it to write the answer, under Anthropic's commercial terms, which don't allow it to be used to train their models.</li>
+    <li><strong>What we keep:</strong> the briefings, plans and questions with their answers, alongside the report. They're deleted with the report, or at once when you disconnect.</li>
+  </ul>
+  <p>Switch it off any time from your report; nothing more is sent after that.</p>
+
   <h2>Free domain check</h2>
   <p>The free check only looks up public DNS records for the domain you type. We don't save the domain or link it to you.</p>
 

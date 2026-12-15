@@ -168,6 +168,34 @@ CREATE TABLE IF NOT EXISTS leases (
     owner TEXT NOT NULL,
     until TEXT NOT NULL
 );
+CREATE TABLE IF NOT EXISTS ai_settings (
+    tenant_id TEXT PRIMARY KEY REFERENCES tenants(id) ON DELETE CASCADE,
+    enabled INTEGER NOT NULL DEFAULT 0,   -- the owner chose to let the AI assistant read the reports
+    language TEXT NOT NULL DEFAULT 'en',
+    updated_at TEXT NOT NULL,
+    updated_by TEXT
+);
+CREATE TABLE IF NOT EXISTS ai_notes (
+    id {id},
+    tenant_id TEXT NOT NULL REFERENCES tenants(id) ON DELETE CASCADE,
+    scan_id INTEGER NOT NULL REFERENCES scans(id) ON DELETE CASCADE,
+    kind TEXT NOT NULL,                   -- briefing | plan
+    key TEXT NOT NULL,                    -- language, or check id + language
+    content TEXT NOT NULL,                -- what the AI wrote (JSON), with real names put back
+    by_email TEXT,
+    created_at TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS ai_notes_lookup ON ai_notes(tenant_id, scan_id, kind, key);
+CREATE TABLE IF NOT EXISTS ai_messages (
+    id {id},
+    tenant_id TEXT NOT NULL REFERENCES tenants(id) ON DELETE CASCADE,
+    scan_id INTEGER NOT NULL REFERENCES scans(id) ON DELETE CASCADE,
+    user_email TEXT NOT NULL,
+    role TEXT NOT NULL,                   -- user | assistant
+    content TEXT NOT NULL,
+    created_at TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS ai_messages_by_scan ON ai_messages(tenant_id, scan_id, user_email, id);
 """
 SQLITE_TYPES = {"id": "INTEGER PRIMARY KEY AUTOINCREMENT", "real": "REAL"}
 POSTGRES_TYPES = {"id": "BIGSERIAL PRIMARY KEY", "real": "DOUBLE PRECISION"}
@@ -186,8 +214,8 @@ SESSION_TOUCH = timedelta(minutes=5)  # how often a session's "last seen" time i
 
 # Full backups and copies between databases: parents before children. Sessions and leases are never copied.
 TABLES = ("plans", "options", "accounts", "licence_events", "licences", "tenants", "members", "scans", "fixes",
-          "problems", "audit", "azure_costs")
-SERIAL_TABLES = ("scans", "fixes", "problems", "licence_events", "audit", "licences")
+          "problems", "audit", "azure_costs", "ai_settings", "ai_notes", "ai_messages")
+SERIAL_TABLES = ("scans", "fixes", "problems", "licence_events", "audit", "licences", "ai_notes", "ai_messages")
 LICENCE_COLUMNS = ("code", "plan", "months", "seats", "note", "status", "tenant_id", "assigned_at", "assigned_by",
                    "created_at", "created_by")
 KEY_LETTERS = "ABCDEFGHJKMNPQRSTUVWXYZ23456789"  # no 0/O, 1/I/L: easy to read out on the phone
@@ -1028,6 +1056,57 @@ class Store:
             if prefix:
                 return db.all("SELECT * FROM audit WHERE action LIKE ? ORDER BY id DESC LIMIT ?", (prefix + "%", limit))
             return db.all("SELECT * FROM audit ORDER BY id DESC LIMIT ?", (limit,))
+
+    # ---------------------------------------------------------------- AI assistant
+
+    def ai_settings(self, tenant_id: str) -> dict:
+        with self._conn() as db:
+            row = db.one("SELECT * FROM ai_settings WHERE tenant_id = ?", (tenant_id,))
+        return row or {"tenant_id": tenant_id, "enabled": 0, "language": "en", "updated_at": None, "updated_by": None}
+
+    def set_ai_settings(self, tenant_id: str, enabled: bool, language: str, by: str) -> None:
+        with self._conn() as db:
+            db.execute("INSERT INTO ai_settings (tenant_id, enabled, language, updated_at, updated_by) VALUES (?, ?, ?, ?, ?) "
+                       "ON CONFLICT (tenant_id) DO UPDATE SET enabled = excluded.enabled, language = excluded.language, "
+                       "updated_at = excluded.updated_at, updated_by = excluded.updated_by",
+                       (tenant_id, int(enabled), language, _iso(utcnow()), by))
+
+    def ai_note(self, tenant_id: str, scan_id: int, kind: str, key: str) -> dict | None:
+        with self._conn() as db:
+            row = db.one("SELECT * FROM ai_notes WHERE tenant_id = ? AND scan_id = ? AND kind = ? AND key = ? "
+                         "ORDER BY id DESC LIMIT 1", (tenant_id, scan_id, kind, key))
+        return {**row, "content": json.loads(row["content"])} if row else None
+
+    def save_ai_note(self, tenant_id: str, scan_id: int, kind: str, key: str, content: dict, by: str) -> None:
+        with self._conn() as db:
+            db.execute("INSERT INTO ai_notes (tenant_id, scan_id, kind, key, content, by_email, created_at) "
+                       "VALUES (?, ?, ?, ?, ?, ?, ?)",
+                       (tenant_id, scan_id, kind, key, json.dumps(content, ensure_ascii=False), by, _iso(utcnow())))
+
+    def ai_messages(self, tenant_id: str, scan_id: int, user_email: str, limit: int = 40) -> list[dict]:
+        with self._conn() as db:
+            rows = db.all("SELECT role, content, created_at FROM ai_messages WHERE tenant_id = ? AND scan_id = ? "
+                          "AND user_email = ? ORDER BY id DESC LIMIT ?", (tenant_id, scan_id, user_email.lower(), limit))
+        return list(reversed(rows))
+
+    def add_ai_messages(self, tenant_id: str, scan_id: int, user_email: str, question: str, answer: str) -> None:
+        now = _iso(utcnow())
+        with self._conn() as db:
+            for role, text in (("user", question), ("assistant", answer)):
+                db.execute("INSERT INTO ai_messages (tenant_id, scan_id, user_email, role, content, created_at) "
+                           "VALUES (?, ?, ?, ?, ?, ?)", (tenant_id, scan_id, user_email.lower(), role, text, now))
+
+    def ai_used_today(self, tenant_id: str, kind: str) -> int:
+        """How many AI requests of this kind the company made in the last 24 hours (questions, plans, briefings)."""
+        since = _iso(utcnow() - timedelta(days=1))
+        with self._conn() as db:
+            if kind == "chat":
+                row = db.one("SELECT COUNT(*) AS n FROM ai_messages WHERE tenant_id = ? AND role = 'user' "
+                             "AND created_at >= ?", (tenant_id, since))
+            else:
+                row = db.one("SELECT COUNT(*) AS n FROM ai_notes WHERE tenant_id = ? AND kind = ? AND created_at >= ?",
+                             (tenant_id, kind, since))
+        return row["n"]
 
     # ---------------------------------------------------------------- Azure costs (cached)
 

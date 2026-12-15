@@ -14,6 +14,8 @@ interface Env {
 	TVX_CONTACT_EMAIL?: string;
 	TVX_BOOKING_URL?: string;
 	TVX_CLIENT_IP_HEADER?: string;
+	ANTHROPIC_API_KEY?: string;
+	TVX_AI?: string;
 }
 
 // Worker variables and secrets passed through to the app. Unset ones are left out so the app's defaults apply.
@@ -27,6 +29,8 @@ const PASS_THROUGH = [
 	"TVX_CONTACT_EMAIL",
 	"TVX_BOOKING_URL",
 	"TVX_CLIENT_IP_HEADER",
+	"ANTHROPIC_API_KEY",
+	"TVX_AI",
 ] as const;
 
 export class HealthApp extends Container<Env> {

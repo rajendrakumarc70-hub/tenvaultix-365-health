@@ -42,6 +42,7 @@
 </section>
 
 <div class="wrap">
+  {% if ai and ai.available and not demo %}{% include "_ai_card.html" %}{% endif %}
   {% if changes and not changes.first_scan and (changes.new or changes.fixed) %}
   <section class="report-section">
     <h2>Since your last scan</h2>
