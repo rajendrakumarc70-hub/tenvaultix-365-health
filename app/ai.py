@@ -21,9 +21,12 @@ log = logging.getLogger(__name__)
 MODEL = "claude-opus-5-5"
 FALLBACK_BETA = "server-side-fallback-2026-07-01"  # a declined request is re-run on Anthropic's fallback model
 LANGUAGES = {  # code: (name for the AI, name shown to people)
-    "en": ("English", "English"), "hi": ("Hindi", "हिन्दी"), "te": ("Telugu", "తెలుగు"),
-    "ta": ("Tamil", "தமிழ்"), "kn": ("Kannada", "ಕನ್ನಡ"), "mr": ("Marathi", "मराठी"),
+    "en": ("English", "English"), "es": ("Spanish", "Español"), "fr": ("French", "Français"),
+    "de": ("German", "Deutsch"), "pt": ("Portuguese", "Português"), "ar": ("Arabic", "العربية"),
+    "hi": ("Hindi", "हिन्दी"), "te": ("Telugu", "తెలుగు"), "ta": ("Tamil", "தமிழ்"),
+    "kn": ("Kannada", "ಕನ್ನಡ"), "mr": ("Marathi", "मराठी"),
 }
+RTL = {"ar"}  # languages written right to left
 THREAT_CHECKS = {"EML-004", "EML-005", "APP-002"}  # findings that may mean someone has already broken in
 DAILY_LIMITS = {"chat": 40, "plan": 30, "briefing": 20}  # per company per day, to keep costs predictable
 MAX_QUESTION = 1000

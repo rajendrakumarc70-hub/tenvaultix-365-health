@@ -231,6 +231,25 @@ def test_briefing_is_written_once_and_shows_real_names(world):
     assert len(world.fake.calls) == 1  # cached for this report and language
 
 
+def test_languages_abroad_and_arabic_reads_right_to_left(world):
+    ada = world.client(ADMIN)
+    scan_id = world.connect(ada)
+    page = world.switch_on(ada, scan_id, "es").text
+    assert world.store.ai_settings(TENANT)["language"] == "es"
+    for name in ("Español", "Français", "Deutsch", "Português", "العربية"):
+        assert name in page
+    page = ada.post(f"/app/report/{scan_id}/briefing", data={"csrf": csrf(ada), "language": "ar"},
+                    follow_redirects=True).text
+    assert "in Arabic" in world.fake.calls[0]["messages"][-1]["content"]
+    assert 'lang="ar" dir="rtl"' in page
+    page = ada.post(f"/app/report/{scan_id}/briefing", data={"csrf": csrf(ada), "language": "fr"},
+                    follow_redirects=True).text
+    assert 'lang="fr" dir="ltr"' in page
+    plan = ada.post(f"/app/report/{scan_id}/plan/EML-004", data={"csrf": csrf(ada), "language": "ar"},
+                    follow_redirects=True).text
+    assert 'lang="ar" dir="rtl"' in plan
+
+
 def test_questions_are_answered_saved_and_limited(world, monkeypatch):
     ada = world.client(ADMIN)
     scan_id = world.connect(ada)

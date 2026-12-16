@@ -16,7 +16,7 @@
   {% else %}
   <div class="ai-chat" aria-live="polite">
     {% for m in messages %}
-    <div class="bubble {{ m.role }}"{% if loop.last %} id="latest"{% endif %}>
+    <div class="bubble {{ m.role }}" dir="auto"{% if loop.last %} id="latest"{% endif %}>
       <span class="who">{{ 'You' if m.role == 'user' else 'Tenvaultix AI' }}</span>
       {% if m.role == 'user' %}<p>{{ m.content }}</p>{% else %}{{ m.content|ai_text }}{% endif %}
     </div>

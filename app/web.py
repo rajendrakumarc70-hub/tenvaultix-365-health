@@ -758,7 +758,7 @@ def create_app(settings: Settings | None = None, store: Store | None = None,
         cfg = store.ai_settings(tenant["id"])
         return {"available": assistant is not None, "enabled": assistant is not None and bool(cfg["enabled"]),
                 "switched_on": bool(cfg["enabled"]), "language": cfg["language"], "languages": ai.LANGUAGES,
-                "owner": role == "owner", "threats": ai.THREAT_CHECKS}
+                "owner": role == "owner", "threats": ai.THREAT_CHECKS, "rtl": ai.RTL}
 
     def member_scan(request: Request, scan_id: int):
         """(user, tenant, role, scan) when the signed-in person may see this finished scan; scan is None otherwise."""

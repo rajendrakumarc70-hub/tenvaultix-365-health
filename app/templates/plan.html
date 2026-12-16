@@ -26,6 +26,7 @@
   </div>
   {% else %}
   {% set p = plan.content %}
+  <div lang="{{ language }}" dir="{{ 'rtl' if language in ai.rtl else 'ltr' }}">
   {% if threat and p.risk.level in RISK %}
   <div class="ai-risk risk-{{ RISK[p.risk.level][0] }}">
     <p class="ai-risk-level">{{ RISK[p.risk.level][1] }}</p>
@@ -53,6 +54,7 @@
     </div>
   </section>
   {% endif %}
+  </div>
   <form method="post" action="/app/report/{{ scan.id }}/plan/{{ check.id }}" class="ai-row" data-busy="Writing…">
     <input type="hidden" name="csrf" value="{{ csrf }}">
     <label class="sr-only" for="plan-lang-again">Language</label>
