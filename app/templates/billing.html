@@ -1,0 +1,136 @@
+{% extends "base.html" %}
+{% block title %}Plan and billing · Tenvaultix{% endblock %}
+{% block head %}<meta name="robots" content="noindex">{% endblock %}
+{% block content %}
+{%- set TONES = {'active': 'good', 'authenticated': 'good', 'pending': 'warn', 'halted': 'bad', 'cancelled': 'na', 'completed': 'na', 'expired': 'na', 'paused': 'warn', 'created': 'info'} -%}
+{%- set STATUS = {'active': 'Active', 'authenticated': 'Starting', 'pending': 'Payment failed, retrying', 'halted': 'Stopped: payments failed', 'cancelled': 'Cancelled', 'completed': 'Completed', 'expired': 'Expired', 'paused': 'Paused', 'created': 'Waiting for payment'} -%}
+<section class="page-head on-dark">
+  <div class="wrap">
+    <span class="eyebrow">Plan and billing</span>
+    <h1>{{ licence.plan_name }}</h1>
+    <p class="sub"><span class="chip tone-{{ licence.tone }}">{{ licence.label }}</span>
+      {% if licence.ends %} · {% if licence.key in ('trial_ended', 'expired') %}ended{% else %}valid until{% endif %} {{ licence.ends|day }}{% endif %}
+      {% if current and not current.cancel_at_end %} · renews automatically{% endif %}</p>
+  </div>
+</section>
+<div class="wrap narrow billing">
+  <p class="back-link"><a href="/app">← Back to the dashboard</a></p>
+
+  {% if waiting and owner and ready %}
+  <section class="card pay-box{% if highlight == waiting.id %} lit{% endif %}" id="pay">
+    <span class="step">Last step</span>
+    <h2>Pay {{ fmt(waiting.total, waiting.currency) }} on Razorpay</h2>
+    <p>{{ waiting.quote.label }}, taxes included. Razorpay opens in a new tab: pay by UPI AutoPay, card or net banking, and approve the automatic renewal. Then come back to this tab.</p>
+    <div class="btn-row">
+      {% if waiting.short_url %}<a class="btn btn-sky" href="{{ waiting.short_url }}" target="_blank" rel="noopener noreferrer">Pay on Razorpay</a>{% else %}<span class="muted">Razorpay didn't send a payment link. Please try again or contact us.</span>{% endif %}
+      <form method="post" action="/app/billing/check" data-busy="Checking with Razorpay…">
+        <input type="hidden" name="csrf" value="{{ csrf }}">
+        <button class="btn btn-ghost" type="submit">I've paid, check now</button>
+      </form>
+    </div>
+  </section>
+  {% endif %}
+
+  {% if current %}
+  <section class="card sub-box">
+    <div class="sub-head">
+      <h2>Your subscription</h2>
+      <span class="chip tone-{{ TONES.get(current.status, 'na') }}">{{ 'Cancelled at period end' if current.cancel_at_end else STATUS.get(current.status, current.status) }}</span>
+    </div>
+    <p><strong>{{ current.quote.label }}</strong> · {{ fmt(current.total, current.currency) }} {{ 'a month' if current.cycle == 'monthly' else 'a year' }}, taxes included</p>
+    {% if current.cancel_at_end %}
+    <p class="muted">You won't be charged again. Your plan stays active until {{ licence.ends|day if licence.ends else 'the end of the period you paid for' }}.</p>
+    {% elif current.status == 'pending' %}
+    <p class="warn-text">The last automatic payment failed. Razorpay will try again over the next few days. Check that your UPI mandate or card is still valid.</p>
+    {% elif current.current_end %}
+    <p class="muted">Next automatic payment on {{ current.current_end|isoday }}. Cancel any time; you keep access until the end of the period you paid for.</p>
+    {% endif %}
+    <div class="btn-row">
+      <form method="post" action="/app/billing/check" data-busy="Checking with Razorpay…">
+        <input type="hidden" name="csrf" value="{{ csrf }}">
+        <button class="btn btn-ghost btn-sm" type="submit">Check payment status</button>
+      </form>
+    </div>
+    {% if owner and not current.cancel_at_end %}
+    <details class="cancel">
+      <summary>Cancel the subscription</summary>
+      <p>No more automatic payments. Your plan stays active until the end of the period you've paid for, then scans pause. Your reports stay.</p>
+      <form method="post" action="/app/billing/cancel">
+        <input type="hidden" name="csrf" value="{{ csrf }}">
+        <button class="btn btn-danger btn-sm" type="submit">Yes, cancel it</button>
+      </form>
+    </details>
+    {% endif %}
+  </section>
+  {% endif %}
+
+  {% if not ready %}
+  <div class="banner"><p>Online payment isn't switched on yet. To buy or renew a plan, contact the Tenvaultix team.</p>
+    {% if settings.contact_email or settings.booking_url %}<a class="btn btn-primary btn-sm" href="{{ settings.booking_url or ('mailto:' ~ settings.contact_email) }}">Contact us</a>{% endif %}</div>
+  {% elif not owner %}
+  <div class="banner"><p>Only {{ tenant.connected_by }}, who connected your company, can choose a plan or change payment. You can open invoices below.</p></div>
+  {% elif not current %}
+
+  <section class="report-section" id="details">
+    <h2><span class="stepnum">1</span> Billing details</h2>
+    {% if profile %}
+    <div class="card profile">
+      <p><strong>{{ profile.legal_name }}</strong><br>{{ profile.address }}<br>
+        {% if profile.country == 'IN' %}{{ states.get(profile.state_code, '') }}, India{% else %}{{ countries.get(profile.country) }}{% endif %}
+        {% if profile.gstin %}<br>GSTIN {{ profile.gstin }}{% endif %}<br>Invoices to {{ profile.email }}</p>
+      <details><summary>Change billing details</summary>{% include "_billing_form.html" %}</details>
+    </div>
+    {% else %}
+    <div class="card"><p>Your GST invoices are made out to these details.</p>{% include "_billing_form.html" %}</div>
+    {% endif %}
+  </section>
+
+  {% if profile %}
+  <section class="report-section" id="plans">
+    <h2><span class="stepnum">2</span> Choose your plan</h2>
+    <p class="muted">Renews automatically by UPI AutoPay, card or net banking. Cancel any time.</p>
+    <div class="plan-grid">
+      {% for row in quotes %}{% set p = row.plan %}
+      <div class="card plan-card{% if p.featured %} featured{% endif %}">
+        <h3>{{ p.name }}</h3>
+        {% if p.max_users %}<p class="muted small">Up to {{ '{:,}'.format(p.max_users) }} staff · scans every {{ 'day' if p.scan_days == 1 else p.scan_days ~ ' days' }}</p>{% endif %}
+        <div class="cycles">
+          {% for cycle, q in row.cycles.items() %}
+          <form method="post" action="/app/billing/subscribe" class="cycle" data-busy="Starting payment…">
+            <input type="hidden" name="csrf" value="{{ csrf }}"><input type="hidden" name="plan" value="{{ p.id }}"><input type="hidden" name="cycle" value="{{ cycle }}">
+            <p class="cycle-name">{{ cycles[cycle] }}{% if cycle == 'yearly' and q.months < 12 %} <span class="chip good">{{ 12 - q.months }} month{{ 's' if 12 - q.months != 1 }} free</span>{% endif %}</p>
+            <p class="total">{{ fmt(q.total, q.currency) }}<small>/{{ 'month' if cycle == 'monthly' else 'year' }}</small></p>
+            <dl class="breakdown">
+              <div><dt>Plan</dt><dd>{{ fmt(q.base, q.currency) }}</dd></div>
+              {% for t in q.taxes %}<div><dt>{{ t.name }} {{ '%g'|format(t.rate) }}%</dt><dd>{{ fmt(t.amount, q.currency) }}</dd></div>{% endfor %}
+              {% if not q.taxes %}<div><dt>GST</dt><dd>None (export)</dd></div>{% endif %}
+            </dl>
+            <button class="btn {{ 'btn-sky' if p.featured else 'btn-primary' }}" type="submit">Pay {{ cycles[cycle]|lower }}</button>
+          </form>
+          {% endfor %}
+        </div>
+      </div>
+      {% else %}
+      <p class="muted">No plans can be bought online right now. Please contact us.</p>
+      {% endfor %}
+    </div>
+  </section>
+  {% endif %}
+  {% endif %}
+
+  <section class="report-section" id="invoices">
+    <h2>Invoices</h2>
+    {% if invoices %}
+    <div class="card table-wrap"><table class="table">
+      <thead><tr><th>Invoice</th><th>Date</th><th class="num">Amount</th><th></th></tr></thead>
+      <tbody>{% for inv in invoices %}<tr>
+        <td>{{ inv.number }}</td><td>{{ inv.data.date|isoday }}</td><td class="num">{{ fmt(inv.total, inv.currency) }}</td>
+        <td><a href="/app/billing/invoices/{{ inv.id }}">Open</a></td></tr>{% endfor %}</tbody>
+    </table></div>
+    {% else %}
+    <p class="muted">No invoices yet. Each payment adds one here, ready to print or save as PDF.</p>
+    {% endif %}
+  </section>
+  <p class="muted small fine">Payments are handled by Razorpay. Tenvaultix never sees your card, bank or UPI details.</p>
+</div>
+{% endblock %}

@@ -1,0 +1,14 @@
+<form method="post" action="/app/billing/details" class="bill-form">
+  <input type="hidden" name="csrf" value="{{ csrf }}">
+  <div class="form-grid">
+    <label class="field wide"><span>Company legal name</span><input type="text" name="legal_name" maxlength="120" required value="{{ prefill.legal_name or '' }}"></label>
+    <label class="field"><span>Email for invoices</span><input type="email" name="email" maxlength="200" required value="{{ prefill.email or '' }}"></label>
+    <label class="field"><span>Country</span>
+      <select name="country">{% for code, name in countries.items() %}<option value="{{ code }}"{% if (prefill.country or 'IN') == code %} selected{% endif %}>{{ name }}</option>{% endfor %}</select></label>
+    <label class="field"><span>State (India)</span>
+      <select name="state_code"><option value="">Choose…</option>{% for code, name in states.items() %}<option value="{{ code }}"{% if prefill.state_code == code %} selected{% endif %}>{{ name }}</option>{% endfor %}</select></label>
+    <label class="field"><span>GSTIN (if registered)</span><input type="text" name="gstin" maxlength="15" value="{{ prefill.gstin or '' }}" placeholder="15 characters" autocapitalize="characters"><small>Lets your business claim the GST back.</small></label>
+    <label class="field wide"><span>Billing address</span><textarea name="address" rows="2" maxlength="300" required>{{ prefill.address or '' }}</textarea></label>
+  </div>
+  <button class="btn btn-primary" type="submit">Save billing details</button>
+</form>

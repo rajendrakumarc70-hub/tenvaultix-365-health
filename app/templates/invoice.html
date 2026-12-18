@@ -1,0 +1,55 @@
+{% extends "console/base.html" if console else "base.html" %}
+{% block title %}Invoice {{ d.number }} · Tenvaultix{% endblock %}
+{% block head %}<meta name="robots" content="noindex">{% endblock %}
+{% block content %}
+{%- set s, b = d.seller, d.buyer -%}
+<div class="wrap narrow invoice-wrap">
+  <div class="btn-row no-print inv-actions">
+    <a href="{{ back }}">← Back</a>
+    <button class="btn btn-primary btn-sm" type="button" data-print>Print or save as PDF</button>
+  </div>
+  <article class="card invoice">
+    <header class="inv-head">
+      <div>
+        <h1>{{ 'Tax invoice (export of services)' if d.export else 'Tax invoice' }}</h1>
+        <p class="muted">Original for recipient</p>
+      </div>
+      <dl class="inv-meta">
+        <div><dt>Invoice no.</dt><dd>{{ d.number }}</dd></div>
+        <div><dt>Date</dt><dd>{{ d.date|isoday }}</dd></div>
+        <div><dt>Place of supply</dt><dd>{{ d.place_of_supply }}</dd></div>
+        <div><dt>Reverse charge</dt><dd>{{ d.reverse_charge }}</dd></div>
+      </dl>
+    </header>
+    <div class="parties">
+      <div>
+        <h2>From</h2>
+        <p><strong>{{ s.legal_name }}</strong><br>{{ s.address }}<br>{{ s.state }}{% if s.state_code %} ({{ s.state_code }}){% endif %}, India<br>GSTIN {{ s.gstin }}</p>
+      </div>
+      <div>
+        <h2>Bill to</h2>
+        <p><strong>{{ b.legal_name }}</strong><br>{{ b.address }}<br>
+          {% if b.country == 'IN' %}{{ b.state }} ({{ b.state_code }}), India{% else %}{{ b.country_name }}{% endif %}
+          {% if b.gstin %}<br>GSTIN {{ b.gstin }}{% endif %}<br>{{ b.email }}</p>
+      </div>
+    </div>
+    <table class="table inv-lines">
+      <thead><tr><th>Description</th><th>SAC</th><th class="num">Taxable value</th></tr></thead>
+      <tbody>
+        <tr><td>{{ d.line.description }}</td><td>{{ d.line.sac }}</td><td class="num">{{ fmt(d.base, d.currency) }}</td></tr>
+      </tbody>
+      <tfoot>
+        {% for t in d.taxes %}<tr><td colspan="2">{{ t.name }} at {{ '%g'|format(t.rate) }}%</td><td class="num">{{ fmt(t.amount, d.currency) }}</td></tr>{% endfor %}
+        {% if not d.taxes %}<tr><td colspan="2">IGST at 0%</td><td class="num">{{ fmt(0, d.currency) }}</td></tr>{% endif %}
+        <tr class="grand"><td colspan="2">Total{% if d.currency != 'INR' %} ({{ d.currency }}){% endif %}</td><td class="num">{{ fmt(d.total, d.currency) }}</td></tr>
+      </tfoot>
+    </table>
+    {% if d.export_note %}<p class="export-note">{{ d.export_note }}{% if s.lut %} LUT: {{ s.lut }}.{% endif %}</p>{% endif %}
+    <p class="paid">Paid in full online through Razorpay{% if d.method %} ({{ d.method|upper }}){% endif %}. Payment {{ d.payment_id }}, subscription {{ d.subscription_id }}.</p>
+    <footer class="inv-foot">
+      <p class="muted small">This is a computer-generated invoice.</p>
+      <p class="sign">For {{ s.legal_name }}<br><span class="muted small">Authorised signatory</span></p>
+    </footer>
+  </article>
+</div>
+{% endblock %}

@@ -75,6 +75,23 @@
   </section>
 </div>
 
+<section class="panel" id="payments">
+  <header class="panel-head"><h2>Online payments</h2><a href="/admin/billing">Billing</a></header>
+  {% if subs or invoices %}
+  <div class="table-wrap"><table class="table dense">
+    <thead><tr><th>Subscription</th><th>Plan</th><th>Status</th><th class="num">Per charge</th><th>Paid to</th></tr></thead>
+    <tbody>{% for s in subs %}<tr><td class="mono small">{{ s.id }}</td><td>{{ s.quote.label }}</td>
+      <td>{{ s.status }}{% if s.cancel_at_end %} (cancelled at period end){% endif %}</td>
+      <td class="num">{{ fmt(s.total, s.currency) }}</td><td>{{ s.current_end|isoday }}</td></tr>{% endfor %}</tbody>
+  </table></div>
+  {% if invoices %}<div class="table-wrap"><table class="table dense">
+    <thead><tr><th>Invoice</th><th>Date</th><th class="num">Amount</th><th>Payment</th></tr></thead>
+    <tbody>{% for i in invoices %}<tr><td><a href="/admin/invoices/{{ i.id }}">{{ i.number }}</a></td><td>{{ i.data.date|isoday }}</td>
+      <td class="num">{{ fmt(i.total, i.currency) }}</td><td class="mono small">{{ i.payment_id }}</td></tr>{% endfor %}</tbody>
+  </table></div>{% endif %}
+  {% else %}<p class="muted pad">No online payments yet.</p>{% endif %}
+</section>
+
 <div class="console-grid">
   <section class="panel">
     <header class="panel-head"><h2>Licence history</h2></header>

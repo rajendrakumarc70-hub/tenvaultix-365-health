@@ -62,6 +62,9 @@ class Settings:
     scan_workers: int = 4  # TVX_SCAN_WORKERS: how many companies the scheduler scans at the same time
     keep_reports_days: int = 400  # TVX_KEEP_REPORTS_DAYS: delete older reports (each company's latest is kept); 0 = keep
     ai_available: bool = False  # ANTHROPIC_API_KEY is set (and TVX_AI isn't "off"): the AI assistant can be offered
+    razorpay_key_id: str = ""  # TVX_RAZORPAY_KEY_ID: online payments (Razorpay Dashboard > Account & Settings > API keys)
+    razorpay_key_secret: str = ""  # TVX_RAZORPAY_KEY_SECRET
+    razorpay_webhook_secret: str = ""  # TVX_RAZORPAY_WEBHOOK_SECRET: the secret typed when adding the webhook
 
     @property
     def has_certificate(self) -> bool:
@@ -145,4 +148,7 @@ def load_settings() -> Settings:
         scan_workers=_number("TVX_SCAN_WORKERS", 4, 1, 32),
         keep_reports_days=_number("TVX_KEEP_REPORTS_DAYS", 400, 0, 100_000),
         ai_available=bool(_env("ANTHROPIC_API_KEY")) and _env("TVX_AI").lower() not in ("off", "0", "false", "no"),
+        razorpay_key_id=_env("TVX_RAZORPAY_KEY_ID").strip(),
+        razorpay_key_secret=_env("TVX_RAZORPAY_KEY_SECRET").strip(),
+        razorpay_webhook_secret=_env("TVX_RAZORPAY_WEBHOOK_SECRET").strip(),
     )

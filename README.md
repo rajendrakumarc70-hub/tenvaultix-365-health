@@ -37,6 +37,7 @@ tenant, a scan every week (or every day on higher plans).
 | Storage | `app/db.py` | SQLite (one file, for development and small installs) or PostgreSQL (`TVX_DATABASE_URL`, for many customers and several app servers), with the same code: tenants, team members, scan findings, console records, sign-in sessions. Disconnecting deletes everything for that tenant. |
 | Scheduler CLI | `app/cli.py` | `scan-due` (run hourly), `scan`, `list`, `set-plan` (recorded in the licence history). |
 | AI assistant (optional) | `app/ai.py`, `app/templates/_ai_card.html`, `ask.html`, `plan.html` | Off until a company's owner switches it on. A plain-language briefing at the top of each report, *Ask about my report* (answers come only from that report), a fix plan with a ready-to-send staff message for every failed check, and a second opinion (likely attack / suspicious / probably fine) on forwarding rules, hidden inbox rules and risky apps. English, Spanish, French, German, Portuguese and Arabic (right to left), plus Hindi, Telugu, Tamil, Kannada and Marathi. Names, emails and domains are replaced with labels like *Person 3* before anything is sent to Claude (Anthropic) and put back afterwards; it has no tools and can't change anything. Daily limits per company; the emergency stop pauses it too. Needs `ANTHROPIC_API_KEY`. |
+| Online payments | `app/payments.py`, `app/billing.py`, `billing.html`, `invoice.html`, console Billing | Razorpay Subscriptions: the owner enters billing details on *Plan and billing* (`/app/billing`), picks a plan and pays on Razorpay's own page (UPI AutoPay, cards, net banking; cards abroad). Every charge, reported by a signed webhook (`/webhooks/razorpay`) or found with *Check payment*, extends the licence and creates a GST invoice numbered per financial year (`TVX/26-27/00001`): CGST + SGST in the seller's state, IGST elsewhere, no GST on exports with an LUT. Cancel stops renewal; the paid period runs out. Off until the Razorpay keys and the seller's details (console, Billing) are set. |
 | Sample tenant | `app/demo.py` | "Acme Diagnostics", a made-up company that runs through the real checks for the public sample report. |
 
 ### The checks
@@ -146,6 +147,10 @@ Render runs the app straight from the `Dockerfile`, no other files needed:
    on the app registration's Overview page) to open the Tenvaultix console at `/admin`.
    Optionally add `ANTHROPIC_API_KEY` (from the Claude Console, platform.claude.com, with billing set up) to offer the
    AI assistant; set `TVX_AI=off` to hide it again without removing the key.
+   For online payments add `TVX_RAZORPAY_KEY_ID`, `TVX_RAZORPAY_KEY_SECRET` (Razorpay Dashboard, Account & Settings,
+   API keys; start with the `rzp_test_` test keys) and `TVX_RAZORPAY_WEBHOOK_SECRET` (the secret you choose when adding
+   the webhook `https://YOUR-SITE/webhooks/razorpay` with the subscription events), then fill in console, Billing.
+   Invoices must be kept: take real payments only with PostgreSQL (`TVX_DATABASE_URL`) or a permanent disk.
 4. With **Auto-Deploy** on, every push to `main` redeploys.
 
 Free instances sleep after 15 minutes without visitors (the next visit takes about a minute) and their disk is
@@ -278,7 +283,7 @@ python -m app.cli set-plan <tenant-id> business
 
 ## Not built yet
 
-- Payments (Razorpay for India, Stripe elsewhere) and self-service plan changes
+- Changing plan in the middle of a subscription (today: cancel, then subscribe again) and emailing invoices (Razorpay emails its own receipts)
 - Instant email alerts for new critical findings, and emailing the weekly AI briefing
 - Partner view: all customer tenants on one screen, with the partner's logo on reports
 - Optional "fix it for me" with a separate, write-enabled app that customers opt into

@@ -109,7 +109,7 @@
         {% elif p.price_inr is not none %}<p class="price">{{ p.price_inr|price('INR') }}<small>/{{ p.unit }}</small></p>
         {% else %}<p class="price">Ask us</p>{% endif %}
         {% set alt = [] %}
-        {% if p.price_usd is not none and p.price_inr is not none %}{% set _ = alt.append((p.price_inr|price('INR')) ~ '/' ~ p.unit ~ ' in India') %}{% endif %}
+        {% if p.price_usd is not none and p.price_inr is not none %}{% set _ = alt.append((p.price_inr|price('INR')) ~ '/' ~ p.unit ~ ' + GST in India') %}{% endif %}
         {% if p.tagline %}{% set _ = alt.append(p.tagline) %}{% endif %}
         {% if p.max_users %}{% set _ = alt.append('up to ' ~ '{:,}'.format(p.max_users) ~ ' users') %}{% endif %}
         <p class="price-alt">{{ alt|join(' · ') or '&nbsp;'|safe }}</p>

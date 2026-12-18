@@ -16,7 +16,7 @@ from typing import Callable
 from fastapi import FastAPI, File, Form, Request, UploadFile
 from fastapi.responses import RedirectResponse, Response
 
-from . import licensing, problems, safety
+from . import licensing, payments, problems, safety
 from .db import Store, utcnow
 from .dnscheck import normalize_domain
 from .licensing import FormError
@@ -89,7 +89,7 @@ def add_console(app: FastAPI, *, store: Store, settings, render: Callable, messa
     def plans_by_id() -> dict[str, dict]:
         return {p["id"]: p for p in store.list_plans()}
 
-    def enrich(row: dict, plans: dict[str, dict]) -> dict:
+    def enrich(row: dict, plans: dict[str, dict], renewing: set[str] = frozenset()) -> dict:
         plan = plans.get(row["plan"])
         st = licensing.state(row)
         seats = licensing.seat_limit(row, plan)
@@ -97,7 +97,7 @@ def add_console(app: FastAPI, *, store: Store, settings, render: Callable, messa
         scan = row.get("last_scan") or {}
         over = bool(users and seats and users > seats)
         reasons = []
-        if st["key"] == "expiring":
+        if st["key"] == "expiring" and row["id"] not in renewing:
             reasons.append(f"Renew before {st['ends']:%d %b %Y}")
         elif st["key"] == "expired":
             reasons.append("Licence ended; scans paused")
@@ -112,12 +112,14 @@ def add_console(app: FastAPI, *, store: Store, settings, render: Callable, messa
         if scan.get("status") == "failed":
             reasons.append("Last scan failed")
         return {**row, "plan_name": plan["name"] if plan else row["plan"], "state": st, "seats_limit": seats,
-                "over_seats": over, "mrr": licensing.monthly_value(row, plan), "reasons": reasons}
+                "over_seats": over, "mrr": licensing.monthly_value(row, plan), "reasons": reasons,
+                "renewing": row["id"] in renewing}
 
     def customers() -> list[dict]:
         plans = plans_by_id()
         codes = store.assigned_licence_codes()
-        return [{**enrich(r, plans), "licence_code": codes.get(r["id"])} for r in store.list_customers()]
+        renewing = store.renewing_tenants()
+        return [{**enrich(r, plans, renewing), "licence_code": codes.get(r["id"])} for r in store.list_customers()]
 
     def needs_attention(c: dict) -> bool:
         return bool(c["reasons"])
@@ -142,7 +144,7 @@ def add_console(app: FastAPI, *, store: Store, settings, render: Callable, messa
 
     def customer(tid: str) -> dict | None:
         plans = plans_by_id()
-        return next((enrich(r, plans) for r in store.list_customers(tenant_id=tid)), None)
+        return next((enrich(r, plans, store.renewing_tenants()) for r in store.list_customers(tenant_id=tid)), None)
 
     def describe(field: str, value, plans: dict) -> str:
         if value in (None, ""):
@@ -294,7 +296,8 @@ def add_console(app: FastAPI, *, store: Store, settings, render: Callable, messa
                     events=store.licence_events(tid), members=store.list_members(tid) if tenant else [],
                     scans=store.list_scans(tid, limit=5) if tenant else [],
                     problems=problems.grouped(store.list_problems(limit=50, tenant_id=tid))[:5],
-                    trial_days=store.trial_days())
+                    trial_days=store.trial_days(), subs=store.list_subscriptions(tid),
+                    invoices=store.list_invoices(tid, limit=24), fmt=payments.money)
 
     @app.post("/admin/customers/{tid}/licence")
     def customer_licence(request: Request, tid: str, csrf: str = Form(""), plan: str = Form(""),
@@ -502,6 +505,53 @@ def add_console(app: FastAPI, *, store: Store, settings, render: Callable, messa
         else:
             flash(request, "Only licences in stock can be removed. Take it back from the customer first.", "warn")
         return RedirectResponse("/admin/licences", status_code=303)
+
+    # ------------------------------------------------------------ billing (online payments)
+
+    @app.get("/admin/billing")
+    def billing_settings(request: Request):
+        user, stop = team(request, "/admin/billing")
+        if stop:
+            return stop
+        seller = payments.seller_from(store.get_option("billing.seller"))
+        names = {c["id"]: c.get("company") or c.get("name") or c["id"] for c in store.list_customers()}
+        return page(request, "billing.html", "billing", seller=seller, missing=payments.seller_missing(seller),
+                    keys=bool(settings.razorpay_key_id and settings.razorpay_key_secret),
+                    test_keys=settings.razorpay_key_id.startswith("rzp_test_"),
+                    webhook=bool(settings.razorpay_webhook_secret),
+                    webhook_url=f"{settings.base_url}/webhooks/razorpay", states=payments.STATES,
+                    durable=store.postgres,
+                    invoices=store.list_invoices(limit=100), names=names, fmt=payments.money)
+
+    @app.post("/admin/billing")
+    async def billing_save(request: Request):
+        form = await request.form()
+        user = team_post(request, form.get("csrf", ""))
+        if not user:
+            return RedirectResponse("/admin", status_code=303)
+        try:
+            seller = payments.clean_seller(dict(form))
+        except FormError as exc:
+            flash(request, str(exc), "error")
+            return RedirectResponse("/admin/billing#seller", status_code=303)
+        store.set_option("billing.seller", json.dumps(seller))
+        audit(request, user["email"], "pricing.billing", "Saved the company's billing details for invoices")
+        missing = payments.seller_missing(seller)
+        flash(request, "Saved." + (f" Still needed before customers can pay online: {', '.join(missing)}."
+                                   if missing else " New invoices use these details."), "warn" if missing else "good")
+        return RedirectResponse("/admin/billing#seller", status_code=303)
+
+    @app.get("/admin/invoices/{invoice_id}")
+    def console_invoice(request: Request, invoice_id: int):
+        user, stop = team(request, f"/admin/invoices/{invoice_id}")
+        if stop:
+            return stop
+        inv = next((i for i in store.list_invoices(limit=100_000) if i["id"] == invoice_id), None)
+        if not inv:
+            return message(request, "Invoice not found", "There's no invoice with that number.", status_code=404,
+                           actions=[("Billing", "/admin/billing")])
+        return render(request, "invoice.html", nav="billing", inv=inv, d=inv["data"], fmt=payments.money,
+                      back="/admin/billing#invoices", console=True)
 
     # ------------------------------------------------------------ pricing
 

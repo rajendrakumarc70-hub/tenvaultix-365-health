@@ -1,0 +1,49 @@
+{% extends "console/base.html" %}
+{% block title %}Billing{% endblock %}
+{% block heading %}Billing{% endblock %}
+{% block content %}
+<p class="muted">Online payments with Razorpay: customers subscribe from <em>Plan and billing</em> in their dashboard, Razorpay charges them automatically, and every charge extends their licence and creates a GST invoice here.</p>
+
+<section class="panel" id="setup">
+  <header class="panel-head"><h2>Set-up</h2></header>
+  <ul class="checklist pad">
+    <li class="{{ 'ok' if keys else 'todo' }}"><strong>Razorpay API keys</strong>: {% if keys %}set{% if test_keys %} (<em>test mode</em>: no real money moves){% endif %}.{% else %}not set. Add <code>TVX_RAZORPAY_KEY_ID</code> and <code>TVX_RAZORPAY_KEY_SECRET</code> in the server's environment settings (Razorpay Dashboard, Account &amp; Settings, API keys).{% endif %}</li>
+    <li class="{{ 'ok' if webhook else 'todo' }}"><strong>Webhook</strong>: {% if webhook %}secret set.{% else %}not set.{% endif %} In Razorpay (Accounts &amp; Settings, Webhooks) add <code>{{ webhook_url }}</code> with the <em>subscription</em> events, choose a secret, and put the same secret in <code>TVX_RAZORPAY_WEBHOOK_SECRET</code>.</li>
+    <li class="{{ 'ok' if not missing else 'todo' }}"><strong>Your company's details for invoices</strong>: {% if missing %}still needed: {{ missing|join(', ') }}.{% else %}complete.{% endif %}</li>
+    <li class="{{ 'ok' if durable else 'todo' }}"><strong>Permanent database</strong>: {% if durable %}PostgreSQL, so invoices are kept.{% else %}this server keeps data in a SQLite file. Invoices must be kept for years and numbered without gaps: on a host whose disk is wiped on restart (like Render's free plan) use PostgreSQL (<code>TVX_DATABASE_URL</code>) before taking real payments. A server with a permanent disk is fine.{% endif %}</li>
+  </ul>
+  <p class="pad small muted">Customers can pay online once the first three are done; until then their billing page says to contact you. Sort out the fourth before taking real money.</p>
+</section>
+
+<section class="panel" id="seller">
+  <header class="panel-head"><h2>Your company on invoices</h2></header>
+  <form class="pad" method="post" action="/admin/billing">
+    <input type="hidden" name="csrf" value="{{ csrf }}">
+    <div class="form-grid">
+      <label class="field wide"><span>Legal name</span><input type="text" name="legal_name" maxlength="120" value="{{ seller.legal_name or '' }}" placeholder="TenvaultixTech Private Limited"></label>
+      <label class="field wide"><span>Registered address</span><textarea name="address" rows="2" maxlength="300">{{ seller.address or '' }}</textarea></label>
+      <label class="field"><span>State</span><select name="state_code"><option value="">Choose…</option>{% for code, name in states.items() %}<option value="{{ code }}"{% if seller.state_code == code %} selected{% endif %}>{{ name }}</option>{% endfor %}</select></label>
+      <label class="field"><span>GSTIN</span><input type="text" name="gstin" maxlength="15" value="{{ seller.gstin or '' }}"></label>
+      <label class="field"><span>SAC code</span><input type="text" name="sac" maxlength="6" inputmode="numeric" value="{{ seller.sac or '' }}"><small>6 digits. Ask your CA which one applies.</small></label>
+      <label class="field"><span>Invoice prefix</span><input type="text" name="invoice_prefix" maxlength="4" value="{{ seller.invoice_prefix }}"><small>Numbers look like {{ seller.invoice_prefix }}/26-27/00001</small></label>
+      <label class="field"><span>Months charged for a year</span><input type="number" name="yearly_months" min="1" max="12" value="{{ seller.yearly_months }}"><small>12 = no discount, 10 = two months free</small></label>
+      <label class="field"><span>LUT reference (exports)</span><input type="text" name="lut" maxlength="60" value="{{ seller.lut or '' }}"><small>With an LUT, customers outside India pay no GST. Empty = 18% IGST.</small></label>
+      <label class="field wide check"><input type="checkbox" name="usd_abroad"{% if seller.usd_abroad %} checked{% endif %}> <span>Charge customers outside India in US dollars (needs international card payments switched on in Razorpay). Otherwise they pay in rupees.</span></label>
+    </div>
+    <p><button class="btn btn-primary" type="submit">Save</button></p>
+  </form>
+</section>
+
+<section class="panel" id="invoices">
+  <header class="panel-head"><h2>Invoices</h2><span class="small muted">latest 100</span></header>
+  {% if invoices %}
+  <div class="table-wrap"><table class="table dense">
+    <thead><tr><th>Invoice</th><th>Date</th><th>Customer</th><th class="num">Amount</th><th>Payment</th></tr></thead>
+    <tbody>{% for i in invoices %}<tr>
+      <td><a href="/admin/invoices/{{ i.id }}">{{ i.number }}</a></td><td>{{ i.data.date|isoday }}</td>
+      <td><a href="/admin/customers/{{ i.tenant_id }}#payments">{{ i.data.buyer.legal_name or names.get(i.tenant_id, i.tenant_id) }}</a></td>
+      <td class="num">{{ fmt(i.total, i.currency) }}</td><td class="mono small">{{ i.payment_id }}</td></tr>{% endfor %}</tbody>
+  </table></div>
+  {% else %}<p class="muted pad">No invoices yet.</p>{% endif %}
+</section>
+{% endblock %}
