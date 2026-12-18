@@ -17,6 +17,11 @@ def ago(days: int) -> str:
     return (NOW - timedelta(days=days)).strftime("%Y-%m-%dT%H:%M:%SZ")
 
 
+def recent(days: float) -> str:
+    """Days before the real clock, for data the app keeps only for a while (Microsoft's alerts: 30 days)."""
+    return (datetime.now(timezone.utc) - timedelta(days=days)).strftime("%Y-%m-%dT%H:%M:%S.1234567Z")
+
+
 class FakeGraph:
     """Answers Graph calls from a routing table. A route can be data, an exception, or a callable.
     Routes are looked up as 'path?select' first (so /users can answer two different $selects), then 'path'."""
@@ -115,6 +120,19 @@ def tenant_routes(premium: bool = True) -> dict:
             {"id": "AdminMFAV2", "title": "Ensure multifactor authentication is enabled for all users in administrative roles", "maxScore": 10.0},
             {"id": "MFARegistrationV2", "title": "Ensure all users can complete multifactor authentication", "maxScore": 9.0},
             {"id": "OldControl", "title": "Retired recommendation", "maxScore": 5.0, "deprecated": True}],
+        "/security/alerts_v2": [
+            {"id": "fa-1", "title": "User restricted from sending email", "severity": "high", "status": "new",
+             "serviceSource": "microsoftDefenderForOffice365", "createdDateTime": recent(2),
+             "alertWebUrl": "https://security.microsoft.com/alerts/fa-1?tid=t", "description": "Blocked.",
+             "evidence": [{"@odata.type": "#microsoft.graph.security.mailboxEvidence", "displayName": "Bob Staff",
+                           "primaryAddress": "bob@contoso.example"}]},
+            {"id": "fa-2", "title": "Email reported by user as malware or phish", "severity": "low",
+             "status": "resolved", "serviceSource": "microsoftDefenderForOffice365", "createdDateTime": recent(9),
+             "alertWebUrl": "https://evil.example/alerts/fa-2",
+             "evidence": [{"@odata.type": "#microsoft.graph.security.analyzedMessageEvidence",
+                           "subject": "Your invoice is overdue", "recipientEmailAddress": "ada@contoso.example",
+                           "p1Sender": {"emailAddress": "billing@lookalike.example"}, "deliveryAction": "delivered"}]},
+        ],
         "/policies/adminConsentRequestPolicy": {"isEnabled": False},
         "/applications": [
             {"displayName": "Accounts sync", "passwordCredentials": [

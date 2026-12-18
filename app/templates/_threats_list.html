@@ -1,0 +1,50 @@
+{#- Email threat alerts. Set `limit` (0 = all) and `full` (details and steps) with {% with %} before including. -#}
+{%- set TONE = {'urgent': 'bad', 'warn': 'warn', 'info': 'info'} -%}
+{%- set LABEL = {'urgent': 'Urgent', 'warn': 'Check this', 'info': 'For information'} -%}
+{%- set DELIVERY = {'delivered': 'reached the inbox', 'deliveredAsSpam': 'went to Junk', 'junked': 'went to Junk', 'blocked': 'was blocked', 'replaced': 'had its attachment replaced'} -%}
+{% if threats_blocked and not threats.alerts %}
+<div class="card threat-off">
+  <p><strong>Switch on email threat alerts.</strong> Microsoft needs one more read-only permission before we can show phishing, spam and hacked-account alerts here. It never lets us read anyone's email.</p>
+  {% if role == 'owner' %}<a class="btn btn-primary btn-sm" href="/connect/start">Approve the latest permissions</a>{% else %}<p class="muted small">Ask the person who connected your company to approve the latest permissions.</p>{% endif %}
+</div>
+{% elif not threats.alerts %}
+<div class="card threat-clear">
+  <p><span class="chip tone-good">All clear</span> No phishing, spam or hacked-account alerts from Microsoft in the last 30 days.</p>
+  <p class="muted small">We check with Microsoft every 30 minutes. Which alerts Microsoft raises depends on your licence: every business plan warns when an account is blocked for sending spam; Business Premium and Defender for Office 365 add alerts for dangerous links and phishing removed after delivery.</p>
+</div>
+{% else %}
+<div class="threat-stats">
+  <span><b>{{ threats.active }}</b> open</span><span><b>{{ threats.week }}</b> in the last 7 days</span><span><b>{{ threats.total }}</b> in 30 days</span>
+</div>
+<div class="threat-list">
+  {% for a in (threats.alerts[:limit] if limit else threats.alerts) %}
+  <article class="card threat t-{{ a.urgency }}{{ '' if a.active else ' resolved' }}" id="a-{{ a.id }}">
+    <div class="threat-top">
+      <span class="chip tone-{{ TONE[a.urgency] if a.active else 'na' }}">{{ LABEL[a.urgency] if a.active else 'Resolved' }}</span>
+      {% if a.new %}<span class="chip tone-info">New</span>{% endif %}
+      <span class="muted small">{{ a.created|date }}</span>
+    </div>
+    <h3>{{ a.headline }}</h3>
+    {% if a.why %}<p>{{ a.why }}</p>{% endif %}
+    {% if full %}
+      {% if a.people %}<p class="small"><strong>People:</strong> {{ a.people|join(', ') }}</p>{% endif %}
+      {% if a.messages %}
+      <ul class="threat-mails small">
+        {% for m in a.messages %}<li>“{{ m.subject or '(no subject)' }}”{% if m.sender %} from {{ m.sender }}{% endif %}{% if m.recipient %} to {{ m.recipient }}{% endif %}{% if m.delivery %}: {{ DELIVERY.get(m.delivery, m.delivery) }}{% endif %}</li>{% endfor %}
+      </ul>
+      {% endif %}
+      {% if a.steps and a.active %}
+      <h4>What to do</h4>
+      <ol class="threat-steps">{% for s in a.steps %}<li>{{ s }}</li>{% endfor %}</ol>
+      {% endif %}
+      <p class="muted small">Microsoft's alert: {{ a.title }}{% if a.severity not in ('unknown', '') %} · severity {{ a.severity }}{% endif %}</p>
+      <div class="btn-row">
+        {% if a.url %}<a class="btn btn-ghost btn-sm" href="{{ a.url }}" target="_blank" rel="noopener noreferrer">Open in Microsoft Defender</a>{% endif %}
+        {% if a.link and a.active %}<a class="btn btn-ghost btn-sm" href="{{ a.link }}" target="_blank" rel="noopener noreferrer">Restricted entities</a>{% endif %}
+      </div>
+    {% endif %}
+  </article>
+  {% endfor %}
+</div>
+{% if limit %}<p class="section-gap"><a href="/app/threats">{% if threats.total > limit %}See all {{ threats.total }} email alerts and what to do{% else %}Details and what to do{% endif %}</a></p>{% endif %}
+{% endif %}

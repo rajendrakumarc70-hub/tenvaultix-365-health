@@ -76,6 +76,8 @@ NOTES = {
     "ACC-004": {"fail": "Visitors can read the whole staff directory."},
     "ACC-005": {"warn": "Anyone can open a new branch office in the company's name."},
     "EML-005": {"fail": "Someone set a trap that hides letters about payments before they're read."},
+    "EML-006": {"fail": "The post office stopped a letter-writer here: someone may have stolen a key.",
+                "warn": "Staff flagged suspicious letters at the counter."},
     "SHR-002": {"warn": "Visitors can hand your files on to other visitors."},
     "SHR-003": {"fail": "The file room has an old side door that skips the lock."},
     "SHR-004": {"warn": "A visitor pass sent to one person works for whoever holds it."},

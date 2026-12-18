@@ -89,6 +89,7 @@ SECTIONS = {
     "roles": "Admin roles", "security_defaults": "Security defaults", "conditional_access": "Conditional Access",
     "authorization_policy": "App and guest settings", "sharepoint": "SharePoint sharing",
     "forwarding": "Mail forwarding rules", "devices": "Devices", "secure_score": "Secure Score",
+    "email_alerts": "Email threat alerts",
 }
 
 

@@ -27,7 +27,7 @@ LANGUAGES = {  # code: (name for the AI, name shown to people)
     "kn": ("Kannada", "ಕನ್ನಡ"), "mr": ("Marathi", "मराठी"),
 }
 RTL = {"ar"}  # languages written right to left
-THREAT_CHECKS = {"EML-004", "EML-005", "APP-002"}  # findings that may mean someone has already broken in
+THREAT_CHECKS = {"EML-004", "EML-005", "EML-006", "APP-002"}  # findings that may mean someone has already broken in
 DAILY_LIMITS = {"chat": 40, "plan": 30, "briefing": 20}  # per company per day, to keep costs predictable
 MAX_QUESTION = 1000
 MAX_EVIDENCE = 12

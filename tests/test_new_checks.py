@@ -27,7 +27,7 @@ def iso(days_from_now: int) -> str:
 
 
 def test_catalog_has_35_checks_including_the_new_ones():
-    assert len(catalog()["checks"]) == 35
+    assert len(catalog()["checks"]) == 36
     assert set(NEW) <= set(catalog()["checks"])
 
 

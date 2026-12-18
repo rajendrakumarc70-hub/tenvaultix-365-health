@@ -241,6 +241,16 @@ CREATE TABLE IF NOT EXISTS invoices (         -- one per successful charge; kept
     UNIQUE (fy, seq)
 );
 CREATE INDEX IF NOT EXISTS invoices_by_tenant ON invoices(tenant_id, id);
+CREATE TABLE IF NOT EXISTS email_alerts (     -- Microsoft's phishing/spam alerts for a company, refreshed by scans and the alert watch
+    tenant_id TEXT NOT NULL REFERENCES tenants(id) ON DELETE CASCADE,
+    id TEXT NOT NULL,                          -- Microsoft's alert id
+    created TEXT,
+    data TEXT NOT NULL,                        -- what we keep of the alert (JSON): title, status, people, emails
+    first_seen TEXT NOT NULL,
+    last_seen TEXT NOT NULL,
+    PRIMARY KEY (tenant_id, id)
+);
+CREATE INDEX IF NOT EXISTS email_alerts_by_time ON email_alerts(tenant_id, created);
 CREATE TABLE IF NOT EXISTS webhook_events (   -- Razorpay notifications already handled, so a repeat does nothing
     id TEXT PRIMARY KEY,
     event TEXT NOT NULL,
@@ -265,7 +275,7 @@ SESSION_TOUCH = timedelta(minutes=5)  # how often a session's "last seen" time i
 # Full backups and copies between databases: parents before children. Sessions and leases are never copied.
 TABLES = ("plans", "options", "accounts", "licence_events", "licences", "tenants", "members", "scans", "fixes",
           "problems", "audit", "azure_costs", "ai_settings", "ai_notes", "ai_messages", "billing_profiles", "rzp_plans",
-          "subscriptions", "invoices")
+          "subscriptions", "invoices", "email_alerts")
 SERIAL_TABLES = ("scans", "fixes", "problems", "licence_events", "audit", "licences", "ai_notes", "ai_messages",
                  "invoices")
 LICENCE_COLUMNS = ("code", "plan", "months", "seats", "note", "status", "tenant_id", "assigned_at", "assigned_by",
@@ -754,6 +764,34 @@ class Store:
             rows = db.all("SELECT DISTINCT tenant_id FROM subscriptions WHERE status IN ('authenticated', 'active', "
                           "'pending') AND cancel_at_end = 0")
         return {r["tenant_id"] for r in rows}
+
+    # ---------------------------------------------------------------- email threat alerts
+
+    def save_email_alerts(self, tenant_id: str, alerts: list[dict], keep_days: int = 30) -> int:
+        """Store the latest copy of each alert; returns how many are new. Alerts older than `keep_days` go."""
+        now = _iso(utcnow())
+        new = 0
+        with self._conn() as db:
+            if not db.one("SELECT id FROM tenants WHERE id = ?", (tenant_id,)):
+                return 0
+            known = {r["id"] for r in db.all("SELECT id FROM email_alerts WHERE tenant_id = ?", (tenant_id,))}
+            for a in alerts:
+                if a["id"] in known:
+                    db.execute("UPDATE email_alerts SET data = ?, created = ?, last_seen = ? WHERE tenant_id = ? "
+                               "AND id = ?", (json.dumps(a), a.get("created"), now, tenant_id, a["id"]))
+                else:
+                    db.execute("INSERT INTO email_alerts (tenant_id, id, created, data, first_seen, last_seen) "
+                               "VALUES (?, ?, ?, ?, ?, ?)", (tenant_id, a["id"], a.get("created"), json.dumps(a),
+                                                            now, now))
+                    new += 1
+            db.execute("DELETE FROM email_alerts WHERE tenant_id = ? AND created < ?",
+                       (tenant_id, _iso(utcnow() - timedelta(days=keep_days))))
+        return new
+
+    def list_email_alerts(self, tenant_id: str) -> list[dict]:
+        with self._conn() as db:
+            rows = db.all("SELECT * FROM email_alerts WHERE tenant_id = ? ORDER BY created DESC", (tenant_id,))
+        return [{**r, "data": json.loads(r["data"])} for r in rows]
 
     def add_licence_event(self, tenant_id: str, by: str, summary: str) -> None:
         with self._conn() as db:

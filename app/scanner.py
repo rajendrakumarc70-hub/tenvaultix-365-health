@@ -36,6 +36,8 @@ def run_scan(store: Store, tenant_id: str, collect: CollectFn, scan_id: int | No
             "no_permission": sorted(s for s, why in snapshot.get("unavailable", {}).items() if why == NO_PERMISSION),
         }
         store.finish_scan(scan_id, results, summary, meta)
+        if snapshot.get("email_alerts") is not None:
+            store.save_email_alerts(tenant_id, snapshot["email_alerts"])
         if snapshot["tenant"].get("name"):
             store.set_tenant_name(tenant_id, snapshot["tenant"]["name"])
         log.info("Scan %s for %s finished: score %s", scan_id, tenant_id, summary["score"])

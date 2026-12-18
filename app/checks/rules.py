@@ -501,6 +501,29 @@ def hiding_rules(snap: dict) -> Outcome:
     )
 
 
+
+@rule("EML-006", "email_alerts")
+def email_alerts(snap: dict) -> Outcome:
+    from ..email_threats import explain
+
+    alerts = [explain(a) for a in snap["email_alerts"]]
+    if not alerts:
+        return Outcome("pass", "No phishing, spam or hacked-account alerts from Microsoft in the last 30 days.")
+    active = [a for a in alerts if a["active"]]
+    urgent = [a for a in active if a["urgency"] == "urgent"]
+    warn = [a for a in active if a["urgency"] == "warn"]
+    evidence = [f"{(a['created'] or '')[:10]} · {a['title']}" + (f": {', '.join(a['people'][:3])}" if a["people"] else "")
+                + ("" if a["active"] else " (resolved)") for a in alerts[:12]]
+    if urgent:
+        return Outcome("fail", f"Microsoft raised {_plural(len(urgent), 'urgent email alert')} in the last 30 days, "
+                               f"such as '{urgent[0]['title']}'. This usually means an account has been hacked.",
+                       evidence)
+    if warn:
+        return Outcome("warn", f"{_plural(len(warn), 'email alert')} from Microsoft still open, such as "
+                               f"'{warn[0]['title']}'.", evidence)
+    return Outcome("info", f"{_plural(len(alerts), 'email alert')} in the last 30 days, all resolved or for "
+                           "information.", evidence)
+
 # ---------------------------------------------------------------- sharing
 
 @rule("SHR-001", "sharepoint")

@@ -21,20 +21,24 @@ from datetime import datetime, timedelta
 from typing import Callable
 
 from .db import Store, utcnow
-from .scanner import run_scan, scan_due
+from .graph import GraphError
+from .scanner import can_scan, run_scan, scan_due
 
 log = logging.getLogger(__name__)
 
 LEASE_KEY = "scheduler_lease"
 LAST_RUN_KEY = "scheduler_last_run"
 PRUNED_KEY = "scheduler_pruned_at"
+WATCH_KEY = "alert_watch_at"
+WATCH_EVERY = timedelta(minutes=30)  # how often Microsoft's email alerts are read between scans
 CHECK_EVERY = 15 * 60          # seconds between checks
 LEASE_FOR = timedelta(minutes=30)
 INSTANCE = uuid.uuid4().hex[:12]
 
 
 def tick(store: Store, collect: Callable[[str], dict], owner: str = INSTANCE,
-         paused: Callable[[], bool] = lambda: False, workers: int = 1, keep_reports: int = 0) -> int | None:
+         paused: Callable[[], bool] = lambda: False, workers: int = 1, keep_reports: int = 0,
+         alerts: Callable[[str], list[dict]] | None = None) -> int | None:
     """Scan every company that's due, `workers` at a time. Returns how many scans ran, or None if the emergency stop
     is on or another process holds the lease. `keep_reports` (days, 0 = forever) prunes old reports once a day."""
     if paused() or not store.take_lease(LEASE_KEY, owner, LEASE_FOR):
@@ -69,7 +73,34 @@ def tick(store: Store, collect: Callable[[str], dict], owner: str = INSTANCE,
         log.info("Scheduler ran %s scan%s", ran, "" if ran == 1 else "s")
     if keep_reports:
         prune(store, keep_reports)
+    if alerts:
+        watch(store, alerts, paused)
     return ran
+
+
+def watch(store: Store, alerts: Callable[[str], list[dict]], paused: Callable[[], bool] = lambda: False) -> int | None:
+    """Every 30 minutes, read each active company's email alerts from Microsoft, so a hacked account shows on its
+    dashboard within the hour instead of at the next weekly scan. Returns how many alerts were new, or None if it
+    isn't time yet. A company that hasn't approved the alerts permission is skipped quietly."""
+    last = store.get_option(WATCH_KEY)
+    if last and utcnow() - datetime.fromisoformat(last) < WATCH_EVERY - timedelta(minutes=1):
+        return None
+    store.set_option(WATCH_KEY, utcnow().isoformat(timespec="seconds"))
+    new = 0
+    for tenant in store.list_tenants():
+        if paused():
+            break
+        if not can_scan(tenant):
+            continue
+        try:
+            new += store.save_email_alerts(tenant["id"], alerts(tenant["id"]))
+        except GraphError:
+            continue
+        except Exception:
+            log.exception("Couldn't read email alerts for %s", tenant["id"])
+    if new:
+        log.info("Alert watch found %s new email alert%s", new, "" if new == 1 else "s")
+    return new
 
 
 def prune(store: Store, keep_days: int) -> int | None:
@@ -94,12 +125,12 @@ def last_run(store: Store) -> dict | None:
 
 def start(store: Store, collect: Callable[[str], dict], every: int = CHECK_EVERY,
           first_wait: int = 30, paused: Callable[[], bool] = lambda: False, workers: int = 4,
-          keep_reports: int = 0) -> threading.Thread:
+          keep_reports: int = 0, alerts: Callable[[str], list[dict]] | None = None) -> threading.Thread:
     def loop() -> None:
         time.sleep(first_wait)  # let the app finish starting
         while True:
             try:
-                tick(store, collect, paused=paused, workers=workers, keep_reports=keep_reports)
+                tick(store, collect, paused=paused, workers=workers, keep_reports=keep_reports, alerts=alerts)
             except Exception:
                 log.exception("Scheduler check failed")
             time.sleep(every)

@@ -81,7 +81,7 @@ def test_permissions_missing_the_directory_ones(tmp_path):
     ada = w.client(ADMIN)
     w.connect(ada)
     page = ada.get("/connect/verify").text
-    assert "1 of the 10 application permissions" in page and "(Policy.Read.All)" in page
+    assert "1 of the 11 application permissions" in page and "(Policy.Read.All)" in page
     assert "Still missing: Directory.Read.All, AuditLog.Read.All" in page
     assert "Policy.Read.All," not in page.split("Still missing:")[1]
 

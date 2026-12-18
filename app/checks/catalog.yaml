@@ -296,6 +296,20 @@ checks:
       - "Warn your finance team and any customers who may have received changed bank details by email."
     learn_more: https://learn.microsoft.com/defender-office-365/detect-and-remediate-outlook-rules-forms-attack
 
+  EML-006:
+    title: Phishing, spam and hacked-account alerts
+    category: Email security
+    severity: high
+    why: >-
+      Microsoft raises an alert when it blocks an account for sending spam, when someone clicks a dangerous link,
+      or when staff report a phishing email. An account blocked for sending spam has almost always been taken
+      over. These alerts sit in the Microsoft Defender portal, where they're easy to miss.
+    fix:
+      - "For an account blocked from sending email: reset the password, sign the person out of all sessions, check their inbox rules and MFA methods, then unblock them in Microsoft Defender > Restricted entities."
+      - "For a dangerous link that was clicked: ask whether a password was typed in; if so, or if unsure, reset it and sign out all sessions."
+      - "Open each alert in Microsoft Defender (security.microsoft.com > Incidents & alerts) and mark it resolved once handled."
+    learn_more: https://learn.microsoft.com/defender-office-365/responding-to-a-compromised-email-account
+
   SHR-001:
     title: "'Anyone' sharing links"
     category: Sharing

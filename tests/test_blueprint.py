@@ -72,9 +72,9 @@ def test_sample_report_draws_the_office(tmp_path):
     page = World(tmp_path).client().get("/demo").text
     assert "Your digital office, inspected" in page
     markers = re.findall(r'class="bp-marker st-\w+" href="#([A-Z]+-\d+)"', page)
-    assert len(markers) == 23  # 26 notes; the 6 for the master keys room show as 3 marks and "+3"
+    assert len(markers) == 22  # 27 notes; rooms with more than 4 show 3 marks and "+n": master keys and mailroom
     more = re.findall(r'class="bp-marker bp-more st-\w+" href="#([A-Z]+-\d+)"', page)
-    assert len(more) == 1 and ">+3</text>" in page
+    assert len(more) == 2 and ">+3</text>" in page and ">+2</text>" in page
     for check_id in markers + more:  # every mark links to a finding on the same page
         assert f'id="{check_id}"' in page
     assert 'style="' not in page.split('id="office"')[1].split("</section>")[0]  # CSP: no inline styles

@@ -1,0 +1,17 @@
+{% extends "base.html" %}
+{% block title %}Email threats · {{ tenant.name or 'Your company' }} · Tenvaultix{% endblock %}
+{% block head %}<meta name="robots" content="noindex">{% endblock %}
+{% block content %}
+<section class="page-head on-dark">
+  <div class="wrap">
+    <span class="eyebrow">Email threats</span>
+    <h1>Phishing, spam and hacked accounts</h1>
+    <p class="sub">Alerts Microsoft raised for {{ tenant.name or 'your company' }} in the last 30 days, in plain words. Checked every 30 minutes; we never read anyone's email.</p>
+  </div>
+</section>
+<div class="wrap narrow">
+  <p class="back-link"><a href="/app">← Back to the dashboard</a></p>
+  {% with limit=0, full=true %}{% include "_threats_list.html" %}{% endwith %}
+  <p class="muted small section-gap">Microsoft decides which alerts to raise; how many you see depends on your licence. Resolve each alert in Microsoft Defender (security.microsoft.com) once it's handled, and it shows here as resolved at the next check.</p>
+</div>
+{% endblock %}

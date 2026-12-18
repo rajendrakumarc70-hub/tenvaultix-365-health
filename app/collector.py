@@ -13,6 +13,7 @@ from datetime import datetime, timezone
 from typing import Callable
 
 from .dnscheck import DnsError, Resolver, check_domain
+from . import email_threats
 from .graph import GraphClient, GraphError
 from .licenses import sku_name
 
@@ -143,6 +144,7 @@ class Collector:
             "conditional_access": None, "authorization_policy": None, "sharepoint": None,
             "forwarding": None, "hiding_rules": None, "mailboxes_checked": 0, "devices": None, "secure_score": None,
             "dns": None, "admin_consent": None, "app_credentials": None, "app_consents": None, "score_actions": None,
+            "email_alerts": None,
         }
 
     def _step(self, section: str, fn: Callable[[], object]) -> None:
@@ -189,6 +191,7 @@ class Collector:
             self._step("devices", self._devices)
         else:
             self._skip("devices", NEEDS_INTUNE)
+        self._step("email_alerts", lambda: email_threats.fetch(self.graph))
         self._step("secure_score", self._secure_score)
         self._step("score_actions", self._score_actions)
         self._step("dns", self._dns)

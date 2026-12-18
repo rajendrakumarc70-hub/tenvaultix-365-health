@@ -20,6 +20,7 @@
         {% if billing_on %}<a class="btn btn-light" href="/app/billing">Plan &amp; billing</a>{% endif %}
       </div>
     </div>
+    {% if threats.urgent %}<a class="urgent-pill" href="/app/threats#a-{{ threats.urgent.id }}"><span aria-hidden="true">!</span> Urgent: {{ threats.urgent.headline }}</a>{% endif %}
     {% if summary %}
     <div class="overview">
       <div>
@@ -68,6 +69,13 @@
   <div class="banner"><p>Your last scan found {{ '{:,}'.format(licence.users) }} licensed staff; your plan covers up to {{ '{:,}'.format(licence.seats) }}. Scans keep running. We'll be in touch about the right plan.</p></div>
   {% endif %}
 
+  {% if threats.urgent %}
+  <div class="banner bad" role="alert">
+    <p><strong>{{ threats.urgent.headline }}.</strong> {{ threats.urgent.why }}</p>
+    <a class="btn btn-danger btn-sm" href="/app/threats#a-{{ threats.urgent.id }}">See what to do</a>
+  </div>
+  {% endif %}
+
   {% if not latest and not running %}
   <section class="report-section">
     <div class="card">
@@ -95,6 +103,11 @@
     </div>
   </section>
   {% endif %}
+
+  <section class="report-section" id="threats">
+    <h2>Email threats <span class="count">phishing, spam and hacked-account alerts from Microsoft, last 30 days</span></h2>
+    {% with limit=3, full=false %}{% include "_threats_list.html" %}{% endwith %}
+  </section>
 
   <section class="report-section" id="azure">
     <h2>Azure spend <span class="count">read-only, from Azure Cost Management</span></h2>

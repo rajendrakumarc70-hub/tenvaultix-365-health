@@ -26,7 +26,7 @@ from starlette.responses import PlainTextResponse
 
 from markupsafe import Markup, escape
 
-from . import ai, azure_costs, blueprint, demo, fixes, licensing, payments, problems, safety, scheduler
+from . import ai, azure_costs, blueprint, demo, email_threats, fixes, licensing, payments, problems, safety, scheduler
 from .billing import add_billing
 from .auth import LoginError, MicrosoftAuth, consent_error_message, is_consent_admin
 from .checks import catalog, results_for_domain, run_checks
@@ -213,7 +213,8 @@ def create_app(settings: Settings | None = None, store: Store | None = None,
     async def lifespan(_app: FastAPI):
         if settings.scheduler:
             scheduler.start(store, collect_tenant, paused=lambda: stopped() is not None,
-                            workers=settings.scan_workers, keep_reports=settings.keep_reports_days)
+                            workers=settings.scan_workers, keep_reports=settings.keep_reports_days,
+                            alerts=lambda tid: email_threats.fetch(graph_factory(tid)))
         yield
 
     app = FastAPI(title="Tenvaultix 365 Health Check", docs_url=None, redoc_url=None, openapi_url=None,
@@ -673,7 +674,21 @@ def create_app(settings: Settings | None = None, store: Store | None = None,
                       running=running, scans=scans, members=store.list_members(tenant["id"]),
                       changes=store.list_fixes(tenant["id"]), fix_catalog=fixes.FIXES,
                       licence=licence_view(tenant, latest), scanning_allowed=can_scan(tenant),
-                      billing_on=razorpay is not None, renewing=tenant["id"] in store.renewing_tenants())
+                      billing_on=razorpay is not None, renewing=tenant["id"] in store.renewing_tenants(),
+                      threats=email_threats.view(store.list_email_alerts(tenant["id"])),
+                      threats_blocked="email_alerts" in ((latest or {}).get("meta") or {}).get("no_permission", []))
+
+    @app.get("/app/threats")
+    def threats_page(request: Request):
+        user, tenant, role = membership(request)
+        if not user:
+            return RedirectResponse("/login?next=/app/threats", status_code=303)
+        if not (tenant and role):
+            return RedirectResponse("/app", status_code=303)
+        latest = store.latest_scan(tenant["id"])
+        return render(request, "threats.html", tenant=tenant, role=role,
+                      threats=email_threats.view(store.list_email_alerts(tenant["id"])),
+                      threats_blocked="email_alerts" in ((latest or {}).get("meta") or {}).get("no_permission", []))
 
     def licence_view(tenant: dict, latest: dict | None) -> dict:
         """The company's plan and licence, as its dashboard shows them."""

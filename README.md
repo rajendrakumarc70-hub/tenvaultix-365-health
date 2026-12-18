@@ -15,7 +15,7 @@ tenant, a scan every week (or every day on higher plans).
  2. Sign in             ──▶   Microsoft sign-in (work accounts)  ──▶   Entra ID
  3. Admin approves      ──▶   admin-consent link  ──▶                  Microsoft's consent screen
  4. Scan                ──▶   app-only token for *their* tenant  ──▶   Microsoft Graph (read-only)
-                              collector → 35 checks → score → findings stored
+                              collector → 36 checks → score → findings stored
  5. Report              ◀──   dashboard, full report, Save as PDF, history, team access
 ```
 
@@ -25,7 +25,7 @@ tenant, a scan every week (or every day on higher plans).
 |---|---|---|
 | Free domain check | `app/dnscheck.py` | SPF, DMARC and DKIM for any domain, no sign-in. The lead magnet on the home page. |
 | Collector | `app/collector.py` | Reads a read-only snapshot of a tenant from Microsoft Graph. Each section fails on its own, so a missing licence or permission becomes "not checked, here's why" rather than a broken scan. |
-| Check library | `app/checks/catalog.yaml` + `app/checks/rules.py` | 35 checks. Wording, severity and fix steps live in YAML; the pass/warn/fail logic lives in Python under the same id. |
+| Check library | `app/checks/catalog.yaml` + `app/checks/rules.py` | 36 checks. Wording, severity and fix steps live in YAML; the pass/warn/fail logic lives in Python under the same id. |
 | Scoring | `app/scoring.py` | 0–100 score weighted by severity, grade A–F, score per area, money wasted, "what changed since last scan". |
 | License prices | `app/data/license_prices.yaml` | Microsoft list prices (after the July 2026 increase) used for the money-wasted estimate. Review when Microsoft changes prices. |
 | One-click fixes | `app/fixes.py`, `app/templates/fix.html` | Optional fixes for four safe settings (app approvals, app registration, guest invitations, "Anyone" links). Preview → the admin approves one delegated permission on Microsoft's screen → the app changes the setting with the admin's own rights, reads it back, records who/what/when and offers Undo. The admin's token is used once and not kept. History on the dashboard under "Changes made". |
@@ -38,6 +38,7 @@ tenant, a scan every week (or every day on higher plans).
 | Scheduler CLI | `app/cli.py` | `scan-due` (run hourly), `scan`, `list`, `set-plan` (recorded in the licence history). |
 | AI assistant (optional) | `app/ai.py`, `app/templates/_ai_card.html`, `ask.html`, `plan.html` | Off until a company's owner switches it on. A plain-language briefing at the top of each report, *Ask about my report* (answers come only from that report), a fix plan with a ready-to-send staff message for every failed check, and a second opinion (likely attack / suspicious / probably fine) on forwarding rules, hidden inbox rules and risky apps. English, Spanish, French, German, Portuguese and Arabic (right to left), plus Hindi, Telugu, Tamil, Kannada and Marathi. Names, emails and domains are replaced with labels like *Person 3* before anything is sent to Claude (Anthropic) and put back afterwards; it has no tools and can't change anything. Daily limits per company; the emergency stop pauses it too. Needs `ANTHROPIC_API_KEY`. |
 | Online payments | `app/payments.py`, `app/billing.py`, `billing.html`, `invoice.html`, console Billing | Razorpay Subscriptions: the owner enters billing details on *Plan and billing* (`/app/billing`), picks a plan and pays on Razorpay's own page (UPI AutoPay, cards, net banking; cards abroad). Every charge, reported by a signed webhook (`/webhooks/razorpay`) or found with *Check payment*, extends the licence and creates a GST invoice numbered per financial year (`TVX/26-27/00001`): CGST + SGST in the seller's state, IGST elsewhere, no GST on exports with an LUT. Cancel stops renewal; the paid period runs out. Off until the Razorpay keys and the seller's details (console, Billing) are set. |
+| Email threat alerts | `app/email_threats.py`, `_threats_list.html`, `threats.html` | Microsoft's phishing, spam and hacked-account alerts for the last 30 days (Graph `/security/alerts_v2`, Defender for Office 365 source, read-only `SecurityAlert.Read.All`), explained in plain words with what to do: a red warning on the dashboard for an open urgent one (an account blocked for sending spam, a dangerous link clicked), a panel, the full list at `/app/threats`, and check EML-006 in the report. Read at every scan and every 30 minutes by the scheduler for active licences. Which alerts exist depends on the customer's licence. |
 | Sample tenant | `app/demo.py` | "Acme Diagnostics", a made-up company that runs through the real checks for the public sample report. |
 
 ### The checks

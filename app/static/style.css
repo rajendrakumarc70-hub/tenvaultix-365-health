@@ -792,3 +792,26 @@ details.cancel p { margin: 10px 0; }
 .field.check { display: flex; gap: 10px; align-items: flex-start; }
 .field.check input { width: auto; margin-top: 4px; }
 .field.check span { font-weight: 500; font-size: .9rem; color: var(--ink-2); }
+
+/* ---------------------------------------------------------------- email threat alerts */
+.banner.bad { background: var(--bad-bg); border-color: #f3b9bc; }
+.banner.bad strong { color: #9f1d23; }
+.threat-stats { display: flex; flex-wrap: wrap; gap: 8px 18px; margin: 6px 0 12px; color: var(--ink-2); font-size: .92rem; }
+.threat-stats b { font-size: 1.15rem; color: var(--ink); margin-right: 3px; }
+.threat-list { display: grid; gap: 12px; }
+.threat { border-left-width: 1px; position: relative; overflow: hidden; }
+.threat::before { content: ""; position: absolute; inset: 0 auto 0 0; width: 5px; background: var(--info); }
+.threat.t-urgent::before { background: var(--bad); }
+.threat.t-warn::before { background: var(--warn); }
+.threat.resolved { opacity: .75; }
+.threat.resolved::before { background: var(--na); }
+.threat-top { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; margin-bottom: 6px; }
+.threat h3 { font-size: 1.08rem; margin: 0 0 4px; }
+.threat h4 { font-size: .95rem; margin: 14px 0 6px; }
+.threat p { margin: 0 0 6px; }
+.threat-mails, .threat-steps { margin: 6px 0 10px; padding-inline-start: 22px; color: var(--ink-2); }
+.threat-mails li + li, .threat-steps li + li { margin-top: 4px; }
+.threat-clear p:first-child, .threat-off p:first-child { display: flex; gap: 10px; align-items: center; flex-wrap: wrap; }
+.urgent-pill { display: inline-flex; align-items: center; gap: 10px; margin-top: 16px; padding: 8px 14px 8px 8px; border-radius: 999px; background: var(--bad); color: #fff; font-weight: 650; font-size: .92rem; line-height: 1.3; }
+.urgent-pill:hover { text-decoration: none; filter: brightness(1.08); }
+.urgent-pill span { flex: none; display: grid; place-items: center; width: 24px; height: 24px; border-radius: 50%; background: #fff; color: var(--bad); font-weight: 800; }

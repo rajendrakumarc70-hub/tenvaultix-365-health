@@ -27,6 +27,7 @@ GRAPH_PERMISSIONS = [
     ("MailboxSettings.Read", "Read inbox rules to spot email being forwarded outside the company or hidden by a hacker. Never reads email content."),
     ("SharePointTenantSettings.Read.All", "Read SharePoint and OneDrive sharing and sign-in settings."),
     ("DeviceManagementManagedDevices.Read.All", "Read whether Intune-managed devices meet your security rules, are encrypted and still check in."),
+    ("SecurityAlert.Read.All", "Read Microsoft's email security alerts: phishing reported by staff, dangerous links clicked, accounts blocked for sending spam. Never reads email content."),
 ]
 
 # Plans, prices and the trial length live in the database and are edited in the console (see licensing.py).

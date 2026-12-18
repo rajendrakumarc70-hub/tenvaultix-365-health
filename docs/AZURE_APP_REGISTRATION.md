@@ -59,6 +59,7 @@ The address must match exactly: `https`, no trailing slash. A mismatch gives err
    | `MailboxSettings.Read` | Inbox rules that forward email outside (never reads email content) |
    | `SharePointTenantSettings.Read.All` | SharePoint and OneDrive sharing settings |
    | `DeviceManagementManagedDevices.Read.All` | Intune device compliance |
+   | `SecurityAlert.Read.All` | Microsoft's email security alerts: phishing reported by staff, dangerous links clicked, accounts blocked for sending spam (never reads email content) |
 
 4. Select **Add permissions**.
 5. **Don't** select "Grant admin consent" here just to set things up: each customer grants consent for their own
