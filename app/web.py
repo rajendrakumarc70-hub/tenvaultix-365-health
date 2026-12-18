@@ -24,7 +24,8 @@ from starlette.concurrency import run_in_threadpool
 from starlette.middleware.sessions import SessionMiddleware
 from starlette.responses import PlainTextResponse
 
-from . import azure_costs, blueprint, demo, fixes, licensing, problems, safety, scheduler
+from . import azure_costs, blueprint, demo, fixes, licensing, payments, problems, safety, scheduler
+from .billing import add_billing
 from .auth import LoginError, MicrosoftAuth, consent_error_message, is_consent_admin
 from .checks import results_for_domain, run_checks
 from .collector import collect
@@ -130,10 +131,13 @@ def create_app(settings: Settings | None = None, store: Store | None = None,
                delegated_graph: Callable[[str], GraphClient] | None = None,
                credential_check: Callable[[str], None] | None = None,
                arm_factory: Callable[[str], GraphClient] | None = None,
-               app_roles: Callable[[str], list[str]] | None = None) -> FastAPI:
+               app_roles: Callable[[str], list[str]] | None = None,
+               razorpay: "payments.Razorpay | None" = None) -> FastAPI:
     settings = settings or load_settings()
     store = store or Store(settings.database)
     resolver = resolver or SystemResolver()
+    if razorpay is None and settings.razorpay_key_id and settings.razorpay_key_secret:
+        razorpay = payments.Razorpay(settings.razorpay_key_id, settings.razorpay_key_secret)
     auth = auth or MicrosoftAuth(settings)
     if graph_factory is None:
         def graph_factory(tenant_id: str) -> GraphClient:
@@ -190,6 +194,7 @@ def create_app(settings: Settings | None = None, store: Store | None = None,
     templates.env.filters["cost"] = azure_costs.fmt_money
     templates.env.filters["price"] = licensing.price_text
     templates.env.filters["day"] = lambda d: d.strftime("%d %b %Y") if d else ""
+    templates.env.filters["isoday"] = lambda s: datetime.fromisoformat(str(s)[:10]).strftime("%d %b %Y") if s else ""
     templates.env.filters["compact"] = azure_costs.compact
     templates.env.tests["onmicrosoft"] = lambda d: str(d).endswith(".onmicrosoft.com")
     domain_limiter = RateLimiter(20, 3600)
@@ -617,7 +622,8 @@ def create_app(settings: Settings | None = None, store: Store | None = None,
                       health=connection_health(tenant, latest, scans), costs=store.get_costs(tenant["id"]),
                       running=running, scans=scans, members=store.list_members(tenant["id"]),
                       changes=store.list_fixes(tenant["id"]), fix_catalog=fixes.FIXES,
-                      licence=licence_view(tenant, latest), scanning_allowed=can_scan(tenant))
+                      licence=licence_view(tenant, latest), scanning_allowed=can_scan(tenant),
+                      billing_on=razorpay is not None, renewing=tenant["id"] in store.renewing_tenants())
 
     def licence_view(tenant: dict, latest: dict | None) -> dict:
         """The company's plan and licence, as its dashboard shows them."""
@@ -898,5 +904,10 @@ def create_app(settings: Settings | None = None, store: Store | None = None,
     add_console(app, store=store, settings=settings, render=render, message=message, flash=flash, csrf_ok=csrf_ok,
                 is_ops=is_ops, record=record, credential_check=credential_check, tenant_lookup=tenant_lookup,
                 client_ip=client_ip)
+
+    # ------------------------------------------------------------ online payments (/app/billing, Razorpay)
+
+    add_billing(app, store=store, settings=settings, render=render, message=message, flash=flash, csrf_ok=csrf_ok,
+                membership=membership, record=record, razorpay=razorpay)
 
     return app

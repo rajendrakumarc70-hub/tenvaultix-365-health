@@ -61,6 +61,9 @@ class Settings:
     client_ip_header: str = ""  # TVX_CLIENT_IP_HEADER, e.g. CF-Connecting-IP: only behind a proxy that always sets it
     scan_workers: int = 4  # TVX_SCAN_WORKERS: how many companies the scheduler scans at the same time
     keep_reports_days: int = 400  # TVX_KEEP_REPORTS_DAYS: delete older reports (each company's latest is kept); 0 = keep
+    razorpay_key_id: str = ""  # TVX_RAZORPAY_KEY_ID: online payments (Razorpay Dashboard > Account & Settings > API keys)
+    razorpay_key_secret: str = ""  # TVX_RAZORPAY_KEY_SECRET
+    razorpay_webhook_secret: str = ""  # TVX_RAZORPAY_WEBHOOK_SECRET: the secret typed when adding the webhook
 
     @property
     def has_certificate(self) -> bool:
@@ -143,4 +146,7 @@ def load_settings() -> Settings:
         client_ip_header=_env("TVX_CLIENT_IP_HEADER") or ("CF-Connecting-IP" if _env("RENDER") else ""),
         scan_workers=_number("TVX_SCAN_WORKERS", 4, 1, 32),
         keep_reports_days=_number("TVX_KEEP_REPORTS_DAYS", 400, 0, 100_000),
+        razorpay_key_id=_env("TVX_RAZORPAY_KEY_ID").strip(),
+        razorpay_key_secret=_env("TVX_RAZORPAY_KEY_SECRET").strip(),
+        razorpay_webhook_secret=_env("TVX_RAZORPAY_WEBHOOK_SECRET").strip(),
     )

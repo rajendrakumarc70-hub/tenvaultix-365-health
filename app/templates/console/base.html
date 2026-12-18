@@ -6,7 +6,7 @@
   <meta name="robots" content="noindex">
   <title>{% block title %}Console{% endblock %} · Tenvaultix Console</title>
   <link rel="icon" href="/static/favicon.png">
-  <link rel="stylesheet" href="/static/style.css?v=10">
+  <link rel="stylesheet" href="/static/style.css?v=12">
 </head>
 <body class="console">
 <div class="console-shell">
@@ -21,6 +21,8 @@
         <svg viewBox="0 0 16 16" aria-hidden="true"><circle cx="5" cy="8" r="3.6"/><circle cx="5" cy="8" r="1.3" class="cut"/><path d="M8 7h7v2h-1.5v2h-2V9H8z"/></svg>Licences</a>
       <a href="/admin/pricing" class="{{ 'on' if nav == 'pricing' }}"{% if nav == 'pricing' %} aria-current="page"{% endif %}>
         <svg viewBox="0 0 16 16" aria-hidden="true"><path d="M2 2h6l6 6-6 6-6-6z"/><circle cx="5.2" cy="5.2" r="1.2" class="cut"/></svg>Pricing</a>
+      <a href="/admin/billing" class="{{ 'on' if nav == 'billing' }}"{% if nav == 'billing' %} aria-current="page"{% endif %}>
+        <svg viewBox="0 0 16 16" aria-hidden="true"><rect x="1.5" y="3.5" width="13" height="9" rx="1.5"/><path d="M1.5 6.5h13" class="cut"/></svg>Billing</a>
       <a href="/admin/errors" class="{{ 'on' if nav == 'errors' }}"{% if nav == 'errors' %} aria-current="page"{% endif %}>
         <svg viewBox="0 0 16 16" aria-hidden="true"><path d="M8 1.5 15 14H1z"/><rect x="7.2" y="5.5" width="1.6" height="4.5" class="cut"/><rect x="7.2" y="11" width="1.6" height="1.6" class="cut"/></svg>Errors</a>
       <a href="/admin/security" class="{{ 'on' if nav == 'security' }}"{% if nav == 'security' %} aria-current="page"{% endif %}>

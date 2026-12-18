@@ -36,6 +36,7 @@ tenant, a scan every week (or every day on higher plans).
 | Web app | `app/web.py`, `app/templates/` | Home page with pricing, free check, sample report, sign-in, connect flow, dashboard, report, team access, disconnect. |
 | Storage | `app/db.py` | SQLite (one file, for development and small installs) or PostgreSQL (`TVX_DATABASE_URL`, for many customers and several app servers), with the same code: tenants, team members, scan findings, console records, sign-in sessions. Disconnecting deletes everything for that tenant. |
 | Scheduler CLI | `app/cli.py` | `scan-due` (run hourly), `scan`, `list`, `set-plan` (recorded in the licence history). |
+| Online payments | `app/payments.py`, `app/billing.py`, `billing.html`, `invoice.html`, console Billing | Razorpay Subscriptions: the owner enters billing details on *Plan and billing* (`/app/billing`), picks a plan and pays on Razorpay's own page (UPI AutoPay, cards, net banking; cards abroad). Every charge, reported by a signed webhook (`/webhooks/razorpay`) or found with *Check payment*, extends the licence and creates a GST invoice numbered per financial year (`TVX/26-27/00001`): CGST + SGST in the seller's state, IGST elsewhere, no GST on exports with an LUT. Cancel stops renewal; the paid period runs out. Off until the Razorpay keys and the seller's details (console, Billing) are set. |
 | Sample tenant | `app/demo.py` | "Acme Diagnostics", a made-up company that runs through the real checks for the public sample report. |
 
 ### The checks
@@ -143,6 +144,10 @@ Render runs the app straight from the `Dockerfile`, no other files needed:
    ([guide](docs/AZURE_APP_REGISTRATION.md), step 6).
    Optionally add `TVX_OPS_EMAILS` (your work email) and `TVX_OPS_TENANT_ID` (the Directory (tenant) ID
    on the app registration's Overview page) to open the Tenvaultix console at `/admin`.
+   For online payments add `TVX_RAZORPAY_KEY_ID`, `TVX_RAZORPAY_KEY_SECRET` (Razorpay Dashboard, Account & Settings,
+   API keys; start with the `rzp_test_` test keys) and `TVX_RAZORPAY_WEBHOOK_SECRET` (the secret you choose when adding
+   the webhook `https://YOUR-SITE/webhooks/razorpay` with the subscription events), then fill in console, Billing.
+   Invoices must be kept: take real payments only with PostgreSQL (`TVX_DATABASE_URL`) or a permanent disk.
 4. With **Auto-Deploy** on, every push to `main` redeploys.
 
 Free instances sleep after 15 minutes without visitors (the next visit takes about a minute) and their disk is
@@ -272,7 +277,7 @@ python -m app.cli set-plan <tenant-id> business
 
 ## Not built yet
 
-- Payments (Razorpay for India, Stripe elsewhere) and self-service plan changes
+- Changing plan in the middle of a subscription (today: cancel, then subscribe again) and emailing invoices (Razorpay emails its own receipts)
 - Instant email alerts for new critical findings, and the weekly summary email
 - Partner view: all customer tenants on one screen, with the partner's logo on reports
 - Optional "fix it for me" with a separate, write-enabled app that customers opt into

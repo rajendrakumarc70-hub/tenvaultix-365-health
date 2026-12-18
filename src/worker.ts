@@ -14,6 +14,9 @@ interface Env {
 	TVX_CONTACT_EMAIL?: string;
 	TVX_BOOKING_URL?: string;
 	TVX_CLIENT_IP_HEADER?: string;
+	TVX_RAZORPAY_KEY_ID?: string;
+	TVX_RAZORPAY_KEY_SECRET?: string;
+	TVX_RAZORPAY_WEBHOOK_SECRET?: string;
 }
 
 // Worker variables and secrets passed through to the app. Unset ones are left out so the app's defaults apply.
@@ -27,6 +30,9 @@ const PASS_THROUGH = [
 	"TVX_CONTACT_EMAIL",
 	"TVX_BOOKING_URL",
 	"TVX_CLIENT_IP_HEADER",
+	"TVX_RAZORPAY_KEY_ID",
+	"TVX_RAZORPAY_KEY_SECRET",
+	"TVX_RAZORPAY_WEBHOOK_SECRET",
 ] as const;
 
 export class HealthApp extends Container<Env> {

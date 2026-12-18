@@ -22,7 +22,7 @@ from contextlib import contextmanager
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
-from . import licensing
+from . import licensing, payments
 
 # {id} and {real} differ between SQLite and PostgreSQL; everything else is the same.
 SCHEMA = """
@@ -168,6 +168,56 @@ CREATE TABLE IF NOT EXISTS leases (
     owner TEXT NOT NULL,
     until TEXT NOT NULL
 );
+CREATE TABLE IF NOT EXISTS billing_profiles (  -- who the customer's invoices are made out to; kept after a disconnect
+    tenant_id TEXT PRIMARY KEY,
+    legal_name TEXT NOT NULL, email TEXT NOT NULL, country TEXT NOT NULL, state_code TEXT, gstin TEXT,
+    address TEXT NOT NULL,
+    updated_at TEXT NOT NULL,
+    updated_by TEXT
+);
+CREATE TABLE IF NOT EXISTS rzp_plans (        -- Razorpay plan for each price, created once and reused
+    key TEXT PRIMARY KEY,
+    plan_id TEXT NOT NULL,
+    created_at TEXT NOT NULL
+);
+CREATE TABLE IF NOT EXISTS subscriptions (    -- Razorpay subscriptions; kept after a disconnect
+    id TEXT PRIMARY KEY,                      -- Razorpay's sub_... id
+    tenant_id TEXT NOT NULL,
+    plan TEXT NOT NULL,
+    cycle TEXT NOT NULL,
+    currency TEXT NOT NULL,
+    total INTEGER NOT NULL,                   -- per charge, in paise or cents, tax included
+    quote TEXT NOT NULL,                      -- the price and tax worked out when it was created (JSON)
+    buyer TEXT NOT NULL,                      -- billing details when it was created (JSON)
+    status TEXT NOT NULL,                     -- Razorpay's: created, authenticated, active, pending, halted, ...
+    short_url TEXT,                           -- Razorpay's payment page for it
+    current_end TEXT,                         -- end of the period paid for (date)
+    cancel_at_end INTEGER NOT NULL DEFAULT 0,
+    created_at TEXT NOT NULL,
+    created_by TEXT,
+    updated_at TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS subscriptions_by_tenant ON subscriptions(tenant_id, created_at);
+CREATE TABLE IF NOT EXISTS invoices (         -- one per successful charge; kept for the GST record period
+    id {id},
+    number TEXT NOT NULL UNIQUE,              -- TVX/26-27/00001: unbroken series per financial year
+    fy TEXT NOT NULL,
+    seq INTEGER NOT NULL,
+    tenant_id TEXT NOT NULL,
+    payment_id TEXT NOT NULL UNIQUE,          -- Razorpay's pay_... id: a charge never gets two invoices
+    subscription_id TEXT,
+    issued_at TEXT NOT NULL,
+    currency TEXT NOT NULL,
+    total INTEGER NOT NULL,
+    data TEXT NOT NULL,                       -- everything printed on it (JSON)
+    UNIQUE (fy, seq)
+);
+CREATE INDEX IF NOT EXISTS invoices_by_tenant ON invoices(tenant_id, id);
+CREATE TABLE IF NOT EXISTS webhook_events (   -- Razorpay notifications already handled, so a repeat does nothing
+    id TEXT PRIMARY KEY,
+    event TEXT NOT NULL,
+    received_at TEXT NOT NULL
+);
 """
 SQLITE_TYPES = {"id": "INTEGER PRIMARY KEY AUTOINCREMENT", "real": "REAL"}
 POSTGRES_TYPES = {"id": "BIGSERIAL PRIMARY KEY", "real": "DOUBLE PRECISION"}
@@ -186,8 +236,8 @@ SESSION_TOUCH = timedelta(minutes=5)  # how often a session's "last seen" time i
 
 # Full backups and copies between databases: parents before children. Sessions and leases are never copied.
 TABLES = ("plans", "options", "accounts", "licence_events", "licences", "tenants", "members", "scans", "fixes",
-          "problems", "audit", "azure_costs")
-SERIAL_TABLES = ("scans", "fixes", "problems", "licence_events", "audit", "licences")
+          "problems", "audit", "azure_costs", "billing_profiles", "rzp_plans", "subscriptions", "invoices")
+SERIAL_TABLES = ("scans", "fixes", "problems", "licence_events", "audit", "licences", "invoices")
 LICENCE_COLUMNS = ("code", "plan", "months", "seats", "note", "status", "tenant_id", "assigned_at", "assigned_by",
                    "created_at", "created_by")
 KEY_LETTERS = "ABCDEFGHJKMNPQRSTUVWXYZ23456789"  # no 0/O, 1/I/L: easy to read out on the phone
@@ -571,6 +621,127 @@ class Store:
         if summary:
             db.execute("INSERT INTO licence_events (tenant_id, at, by_email, summary) VALUES (?, ?, ?, ?)",
                        (tenant_id, _iso(utcnow()), by, summary))
+
+    # ---------------------------------------------------------------- online payments (Razorpay)
+
+    def billing_profile(self, tenant_id: str) -> dict | None:
+        with self._conn() as db:
+            return db.one("SELECT * FROM billing_profiles WHERE tenant_id = ?", (tenant_id,))
+
+    def save_billing_profile(self, tenant_id: str, profile: dict, by: str) -> None:
+        now = _iso(utcnow())
+        cols = ("legal_name", "email", "country", "state_code", "gstin", "address")
+        with self._conn() as db:
+            db.execute(f"INSERT INTO billing_profiles (tenant_id, {', '.join(cols)}, updated_at, updated_by) "
+                       f"VALUES (?, {', '.join('?' for _ in cols)}, ?, ?) ON CONFLICT (tenant_id) DO UPDATE SET "
+                       + ", ".join(f"{c} = excluded.{c}" for c in (*cols, "updated_at", "updated_by")),
+                       (tenant_id, *[profile.get(c) for c in cols], now, by))
+
+    def rzp_plan(self, key: str) -> str | None:
+        with self._conn() as db:
+            row = db.one("SELECT plan_id FROM rzp_plans WHERE key = ?", (key,))
+        return row["plan_id"] if row else None
+
+    def save_rzp_plan(self, key: str, plan_id: str) -> None:
+        with self._conn() as db:
+            db.execute("INSERT INTO rzp_plans (key, plan_id, created_at) VALUES (?, ?, ?) "
+                       "ON CONFLICT (key) DO NOTHING", (key, plan_id, _iso(utcnow())))
+
+    @staticmethod
+    def _subscription(row: dict | None) -> dict | None:
+        if row:
+            row = {**row, "quote": json.loads(row["quote"]), "buyer": json.loads(row["buyer"])}
+        return row
+
+    def add_subscription(self, sub: dict, by: str) -> None:
+        now = _iso(utcnow())
+        with self._conn() as db:
+            db.execute("INSERT INTO subscriptions (id, tenant_id, plan, cycle, currency, total, quote, buyer, status, "
+                       "short_url, created_at, created_by, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+                       (sub["id"], sub["tenant_id"], sub["plan"], sub["cycle"], sub["currency"], sub["total"],
+                        json.dumps(sub["quote"]), json.dumps(sub["buyer"]), sub["status"], sub.get("short_url"),
+                        now, by, now))
+
+    def get_subscription(self, subscription_id: str) -> dict | None:
+        with self._conn() as db:
+            return self._subscription(db.one("SELECT * FROM subscriptions WHERE id = ?", (subscription_id,)))
+
+    def list_subscriptions(self, tenant_id: str) -> list[dict]:
+        with self._conn() as db:
+            return [self._subscription(r) for r in db.all(
+                "SELECT * FROM subscriptions WHERE tenant_id = ? ORDER BY created_at DESC, id", (tenant_id,))]
+
+    def update_subscription(self, subscription_id: str, **fields) -> None:
+        allowed = [f for f in ("status", "current_end", "cancel_at_end", "short_url") if f in fields]
+        if not allowed:
+            return
+        with self._conn() as db:
+            db.execute(f"UPDATE subscriptions SET {', '.join(f + ' = ?' for f in allowed)}, updated_at = ? "
+                       "WHERE id = ?", (*[fields[f] for f in allowed], _iso(utcnow()), subscription_id))
+
+    def webhook_seen(self, event_id: str, event: str) -> bool:
+        """True if this notification was handled before; otherwise remembers it and returns False."""
+        with self._conn() as db:
+            cur = db.execute("INSERT INTO webhook_events (id, event, received_at) VALUES (?, ?, ?) "
+                             "ON CONFLICT (id) DO NOTHING", (event_id, event, _iso(utcnow())))
+            return cur.rowcount == 0
+
+    def forget_webhook(self, event_id: str) -> None:
+        """So Razorpay's retry is handled after a failure part way through."""
+        with self._conn() as db:
+            db.execute("DELETE FROM webhook_events WHERE id = ?", (event_id,))
+
+    @staticmethod
+    def _invoice(row: dict | None) -> dict | None:
+        return {**row, "data": json.loads(row["data"])} if row else None
+
+    def record_charge(self, sub: dict, payment_id: str, data: dict, prefix: str, issued_on, licence: dict,
+                      summary: str) -> tuple[dict, bool]:
+        """One successful charge: the next invoice number in the financial year's series, and the licence extended,
+        in one transaction. A charge seen before returns its invoice and False."""
+        fy = payments.financial_year(issued_on)
+        with self._conn() as db:
+            if self.postgres:
+                db.execute("SELECT pg_advisory_xact_lock(724002)")  # two charges at once still get different numbers
+            else:
+                db.execute("BEGIN IMMEDIATE")
+            existing = db.one("SELECT * FROM invoices WHERE payment_id = ?", (payment_id,))
+            if existing:
+                return self._invoice(existing), False
+            seq = db.one("SELECT COALESCE(MAX(seq), 0) + 1 AS n FROM invoices WHERE fy = ?", (fy,))["n"]
+            number = payments.invoice_number(prefix, fy, seq)
+            data = {**data, "number": number, "date": issued_on.isoformat()}
+            db.execute("INSERT INTO invoices (number, fy, seq, tenant_id, payment_id, subscription_id, issued_at, "
+                       "currency, total, data) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+                       (number, fy, seq, sub["tenant_id"], payment_id, sub["id"], _iso(utcnow()), data["currency"],
+                        data["paid"] or data["total"], json.dumps(data)))
+            self._save_licence(db, sub["tenant_id"], licence, "Razorpay", summary.format(number=number))
+            return self._invoice(db.one("SELECT * FROM invoices WHERE number = ?", (number,))), True
+
+    def renewing_tenants(self) -> set[str]:
+        """Companies whose online subscription will charge them again, so an end date close by isn't a worry."""
+        with self._conn() as db:
+            rows = db.all("SELECT DISTINCT tenant_id FROM subscriptions WHERE status IN ('authenticated', 'active', "
+                          "'pending') AND cancel_at_end = 0")
+        return {r["tenant_id"] for r in rows}
+
+    def add_licence_event(self, tenant_id: str, by: str, summary: str) -> None:
+        with self._conn() as db:
+            db.execute("INSERT INTO licence_events (tenant_id, at, by_email, summary) VALUES (?, ?, ?, ?)",
+                       (tenant_id, _iso(utcnow()), by, summary))
+
+    def list_invoices(self, tenant_id: str | None = None, limit: int = 200) -> list[dict]:
+        with self._conn() as db:
+            if tenant_id:
+                rows = db.all("SELECT * FROM invoices WHERE tenant_id = ? ORDER BY id DESC LIMIT ?",
+                              (tenant_id, limit))
+            else:
+                rows = db.all("SELECT * FROM invoices ORDER BY id DESC LIMIT ?", (limit,))
+        return [self._invoice(r) for r in rows]
+
+    def get_invoice(self, number: str) -> dict | None:
+        with self._conn() as db:
+            return self._invoice(db.one("SELECT * FROM invoices WHERE number = ?", (number,)))
 
     # ---------------------------------------------------------------- licence stock (keys assigned to customers)
 

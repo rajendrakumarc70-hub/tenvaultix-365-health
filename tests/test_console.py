@@ -256,14 +256,14 @@ def test_unknown_customer_is_404(tmp_path):
 def test_pricing_changes_show_on_the_public_page(tmp_path):
     w = console_world(tmp_path)
     ada = w.client(ADMIN)
-    assert "₹1,999/month in India" in w.client().get("/").text
+    assert "₹1,999/month + GST in India" in w.client().get("/").text
     page = ada.post("/admin/pricing/essentials", data={
         "csrf": token(ada, "/admin/pricing"), "name": "Essentials", "price_inr": "2,499", "price_usd": "45",
         "unit": "month", "max_users": "75", "scan_days": "7", "tagline": "", "sort": "1", "cta": "trial",
         "features": "All checks\nsoon: WhatsApp alerts", "public": "1"}, follow_redirects=True).text
     assert "Saved Essentials" in page
     home = w.client().get("/").text
-    assert "₹2,499/month in India" in home and "$45" in home and "up to 75 users" in home
+    assert "₹2,499/month + GST in India" in home and "$45" in home and "up to 75 users" in home
     assert "WhatsApp alerts (coming soon)" in home
     ada.post("/admin/pricing/partner", data={"csrf": token(ada, "/admin/pricing"), "name": "Partner",
                                              "unit": "tenant/month", "scan_days": "1", "cta": "contact"})
