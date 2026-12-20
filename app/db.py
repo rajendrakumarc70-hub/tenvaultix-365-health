@@ -264,6 +264,12 @@ CREATE TABLE IF NOT EXISTS investigations (   -- account investigations someone 
     created_at TEXT NOT NULL
 );
 CREATE INDEX IF NOT EXISTS investigations_by_tenant ON investigations(tenant_id, id);
+CREATE TABLE IF NOT EXISTS funnel_events (    -- anonymous counts for the founder scorecard: no company id is kept
+    id {id},
+    kind TEXT NOT NULL,                        -- connected | first-report | disconnected
+    at TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS funnel_events_by_kind ON funnel_events(kind, at);
 CREATE TABLE IF NOT EXISTS webhook_events (   -- Razorpay notifications already handled, so a repeat does nothing
     id TEXT PRIMARY KEY,
     event TEXT NOT NULL,
@@ -288,9 +294,9 @@ SESSION_TOUCH = timedelta(minutes=5)  # how often a session's "last seen" time i
 # Full backups and copies between databases: parents before children. Sessions and leases are never copied.
 TABLES = ("plans", "options", "accounts", "licence_events", "licences", "tenants", "members", "scans", "fixes",
           "problems", "audit", "azure_costs", "ai_settings", "ai_notes", "ai_messages", "billing_profiles", "rzp_plans",
-          "subscriptions", "invoices", "email_alerts", "investigations")
+          "subscriptions", "invoices", "email_alerts", "investigations", "funnel_events")
 SERIAL_TABLES = ("scans", "fixes", "problems", "licence_events", "audit", "licences", "ai_notes", "ai_messages",
-                 "invoices", "investigations")
+                 "invoices", "investigations", "funnel_events")
 KEEP_INVESTIGATIONS = (90, 50)  # days, and at most this many per company
 LICENCE_COLUMNS = ("code", "plan", "months", "seats", "note", "status", "tenant_id", "assigned_at", "assigned_by",
                    "created_at", "created_by")
@@ -508,6 +514,7 @@ class Store:
             )
             db.execute("INSERT INTO members (tenant_id, email, role, added_at) VALUES (?, ?, 'owner', ?)",
                        (tenant_id, owner_email.lower(), _iso(now)))
+            self._funnel(db, "connected")
 
     def get_tenant(self, tenant_id: str) -> dict | None:
         """The tenant, with its licence (licence_status, paid_until, seats...) when the team has set one."""
@@ -524,8 +531,33 @@ class Store:
 
     def delete_tenant(self, tenant_id: str) -> None:
         with self._conn() as db:
+            if db.one("SELECT id FROM tenants WHERE id = ?", (tenant_id,)):
+                self._funnel(db, "disconnected")
             db.execute("DELETE FROM tenants WHERE id = ?", (tenant_id,))
             db.execute("DELETE FROM problems WHERE tenant_id = ?", (tenant_id,))
+
+    # ---------------------------------------------------------------- founder scorecard (anonymous counts)
+
+    @staticmethod
+    def _funnel(db: "_Conn", kind: str) -> None:
+        db.execute("INSERT INTO funnel_events (kind, at) VALUES (?, ?)", (kind, _iso(utcnow())))
+
+    def funnel_counts(self, since: datetime | None = None, until: datetime | None = None) -> dict[str, int]:
+        """How many companies connected, got their first report, or disconnected (in a time window, or ever)."""
+        bounds = [(sql, _iso(at)) for sql, at in (("at >= ?", since), ("at < ?", until)) if at]
+        sql = "SELECT kind, COUNT(*) AS n FROM funnel_events"
+        if bounds:
+            sql += " WHERE " + " AND ".join(b[0] for b in bounds)
+        args = [b[1] for b in bounds]
+        with self._conn() as db:
+            return {r["kind"]: r["n"] for r in db.all(sql + " GROUP BY kind", tuple(args))}
+
+    def investigation_counts(self, since: datetime) -> dict[str, int]:
+        """Investigations run across all companies since a time, by verdict."""
+        with self._conn() as db:
+            rows = db.all("SELECT verdict, COUNT(*) AS n FROM investigations WHERE created_at >= ? GROUP BY verdict",
+                          (_iso(since),))
+        return {r["verdict"]: r["n"] for r in rows}
 
     # ---------------------------------------------------------------- plans and prices (edited in the console)
 
@@ -992,7 +1024,8 @@ class Store:
             accounts = {r["tenant_id"]: r for r in db.all("SELECT * FROM accounts" + one.replace("id", "tenant_id"),
                                                           args)}
             last = {r["tenant_id"]: r for r in db.all(
-                "SELECT s.tenant_id, s.status, s.started_at, s.score, s.grade, s.meta FROM scans s JOIN "
+                "SELECT s.tenant_id, s.status, s.started_at, s.score, s.grade, s.urgent, s.waste, s.meta "
+                "FROM scans s JOIN "
                 "(SELECT tenant_id, MAX(id) AS id FROM scans WHERE status != 'running'"
                 + (" AND tenant_id = ?" if tenant_id else "") + " GROUP BY tenant_id) m ON m.id = s.id", args)}
         rows = []
@@ -1187,6 +1220,10 @@ class Store:
 
     def finish_scan(self, scan_id: int, results: list[dict], summary: dict, meta: dict) -> None:
         with self._conn() as db:
+            row = db.one("SELECT tenant_id FROM scans WHERE id = ?", (scan_id,))
+            if row and not db.one("SELECT id FROM scans WHERE tenant_id = ? AND status = 'done' AND id != ?",
+                                  (row["tenant_id"], scan_id)):
+                self._funnel(db, "first-report")
             db.execute(
                 "UPDATE scans SET status='done', finished_at=?, score=?, grade=?, problems=?, urgent=?, waste=?, "
                 "results=?, meta=? WHERE id=?",

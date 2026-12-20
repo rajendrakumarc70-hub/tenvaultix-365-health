@@ -16,7 +16,7 @@ from typing import Callable
 from fastapi import FastAPI, File, Form, Request, UploadFile
 from fastapi.responses import RedirectResponse, Response
 
-from . import licensing, payments, problems, safety
+from . import licensing, payments, problems, safety, scorecard
 from .db import Store, utcnow
 from .dnscheck import normalize_domain
 from .licensing import FormError
@@ -220,6 +220,58 @@ def add_console(app: FastAPI, *, store: Store, settings, render: Callable, messa
         return page(request, "overview.html", "overview", stats=stats, attention=attention,
                     by_plan=sorted(by_plan.items(), key=lambda kv: -kv[1]),
                     recent=rows[:6], errors=len(store.list_problems(limit=500)))
+
+    # ------------------------------------------------------------ founder scorecard
+
+    @app.get("/admin/scorecard")
+    def scorecard_page(request: Request):
+        user, stop = team(request, "/admin/scorecard")
+        if stop:
+            return stop
+        card = scorecard.build(store, customers(), utcnow())
+        scorecard.snapshot(store, card)
+        goal = scorecard.targets(store)
+        return page(request, "scorecard.html", "scorecard", card=card, n=card["n"], goal=goal,
+                    progress=scorecard.progress(card, goal), history=scorecard.history(store),
+                    labels=scorecard.TARGET_LABELS, rate=scorecard.INR_PER_USD)
+
+    @app.post("/admin/scorecard/week")
+    def scorecard_week(request: Request, csrf: str = Form(""), demos: str = Form(""), partners: str = Form(""),
+                       note: str = Form("")):
+        user = team_post(request, csrf)
+        back = RedirectResponse("/admin/scorecard", status_code=303)
+        if not user:
+            return back
+        try:
+            done = licensing.whole(demos, "Demos done", 0, 10_000) or 0
+            active = licensing.whole(partners, "MSP partners active", 0, 10_000) or 0
+        except FormError as exc:
+            flash(request, str(exc), "warn")
+            return back
+        week = scorecard.week_key(utcnow().date())
+        scorecard.save_manual(store, week, done, active, (note or "").strip())
+        audit(request, user["email"], "scorecard.week", f"{week}: {done} demos, {active} MSP partners")
+        flash(request, "This week's numbers are saved.", "good")
+        return back
+
+    @app.post("/admin/scorecard/targets")
+    def scorecard_targets(request: Request, csrf: str = Form(""), free_checks: str = Form(""), pilots: str = Form(""),
+                          paid: str = Form(""), mrr: str = Form(""), partners: str = Form("")):
+        user = team_post(request, csrf)
+        back = RedirectResponse("/admin/scorecard", status_code=303)
+        if not user:
+            return back
+        given = {"free_checks": free_checks, "pilots": pilots, "paid": paid, "mrr": mrr, "partners": partners}
+        try:
+            values = {k: licensing.whole(v, scorecard.TARGET_LABELS[k], 1, 100_000_000) for k, v in given.items()}
+        except FormError as exc:
+            flash(request, str(exc), "warn")
+            return back
+        current = scorecard.targets(store)
+        scorecard.save_targets(store, {k: v if v is not None else current[k] for k, v in values.items()})
+        audit(request, user["email"], "scorecard.targets", ", ".join(f"{k} {v}" for k, v in values.items() if v))
+        flash(request, "Targets saved.", "good")
+        return back
 
     # ------------------------------------------------------------ customers
 

@@ -1,0 +1,93 @@
+{% extends "console/base.html" %}
+{% block title %}Scorecard{% endblock %}
+{% block heading %}Founder scorecard{% endblock %}
+{% block content %}
+{%- macro delta(v, unit='this week') -%}{% if v %}<em class="up">+{{ v }} {{ unit }}</em>{% else %}<em>none {{ unit }}</em>{% endif %}{%- endmacro -%}
+<p class="muted">Week of {{ card.week_label }}. If a week doesn't move one of these numbers, it didn't move the business.</p>
+
+<section class="panel score-goals">
+  <header class="panel-head"><h2>90-day targets</h2><a href="#targets">Change targets</a></header>
+  <ul class="goal-list">
+    {% for g in progress %}
+    <li>
+      <div class="goal-top"><span>{{ g.label }}</span><b>{% if g.key == 'mrr' %}{{ g.value|price('INR') }} of {{ g.goal|price('INR') }}{% else %}{{ g.value }} of {{ g.goal }}{% endif %}</b></div>
+      <svg class="goal-bar" viewBox="0 0 100 6" preserveAspectRatio="none" aria-hidden="true"><rect class="track" width="100" height="6" rx="3"/>{% if g.pct %}<rect class="fill{{ ' done' if g.pct >= 100 }}" width="{{ g.pct }}" height="6" rx="3"/>{% endif %}</svg>
+    </li>
+    {% endfor %}
+  </ul>
+</section>
+
+<div class="stat-row score-stats">
+  <div class="stat"><span>Free checks run</span><b>{{ n.free_checks }}</b><small>{{ delta(n.free_checks_week) }} · {{ n.connected_week }} connected, {{ n.disconnected_week }} left</small></div>
+  <div class="stat"><span>Pilots active</span><b>{{ n.pilots }}</b><small>connected companies on a free trial</small></div>
+  <div class="stat"><span>Paying customers</span><b>{{ n.paid }}</b><small>{% if n.msp_tenants %}{{ n.msp_tenants }} through MSP partners{% else %}with an active paid licence{% endif %}</small></div>
+  <div class="stat"><span>Monthly revenue</span><b>{{ n.mrr|price('INR') }}</b><small>{{ n.collected|price('INR') }} collected online this month</small></div>
+  <div class="stat"><span>MSP partners active</span><b>{{ n.partners if n.partners is not none else '—' }}</b><small>typed in below, each week</small></div>
+  <div class="stat"><span>Waste found</span><b>{{ n.waste_inr|price('INR') }}<i>/month</i></b><small>about ${{ '{:,}'.format(n.waste_usd) }} in unused licences, latest reports</small></div>
+  <div class="stat{{ ' alert' if n.likely_compromised }}"><span>Critical risks found</span><b>{{ n.urgent }}</b><small>urgent problems open · {{ n.likely_compromised }} likely-hacked account{{ 's' if n.likely_compromised != 1 }} in 30 days</small></div>
+  <div class="stat"><span>Trial → paid</span><b>{{ (n.conversion|string + '%') if n.conversion is not none else '—' }}</b><small>{{ n.ever_paid }} ever paid · {{ n.free_checks }} free check{{ 's' if n.free_checks != 1 }} run</small></div>
+  <div class="stat"><span>Churn</span><b>{{ (n.churn|string + '%') if n.churn is not none else '—' }}</b><small>{{ n.churned }} licence{{ 's' if n.churned != 1 }} ended in the last 30 days</small></div>
+  <div class="stat"><span>Demos done</span><b>{{ n.demos if n.demos is not none else '—' }}</b><small>this week, typed in below</small></div>
+</div>
+
+<div class="console-grid">
+  <form class="panel" method="post" action="/admin/scorecard/week">
+    <input type="hidden" name="csrf" value="{{ csrf }}">
+    <header class="panel-head"><h2>This week's numbers</h2><span class="small muted">{{ card.week_label }}</span></header>
+    <div class="pad">
+      <div class="form-grid">
+        <label class="field"><span>Demos done</span><input type="number" name="demos" min="0" max="10000" value="{{ n.demos if n.demos is not none else '' }}"></label>
+        <label class="field"><span>MSP partners active</span><input type="number" name="partners" min="0" max="10000" value="{{ n.partners if n.partners is not none else '' }}"><small>Partners with at least one client connected or a deal in progress.</small></label>
+        <label class="field wide"><span>Note for the week</span><input type="text" name="note" maxlength="300" value="{{ n.note }}" placeholder="e.g. 2 pilots started via Ravi's IT firm"></label>
+      </div>
+      <div class="btn-row form-actions"><button class="btn btn-primary btn-sm" type="submit">Save this week</button></div>
+    </div>
+  </form>
+
+  <section class="panel">
+    <header class="panel-head"><h2>How these are counted</h2></header>
+    <ul class="pad small score-notes">
+      <li><b>Free checks run:</b> companies that got their first report. Counted without keeping anything about the company, so a company that disconnects still counts.</li>
+      <li><b>Pilots:</b> connected companies whose free trial is running.</li>
+      <li><b>Paying and revenue:</b> active licences with a price, the same as the Overview page.</li>
+      <li><b>Waste found:</b> unused-licence money in each company's latest report, shown at about ₹{{ rate }} per dollar.</li>
+      <li><b>Trial → paid:</b> companies that have ever had a paid plan, out of all free checks.</li>
+      <li><b>Churn:</b> paid licences that ended in the last 30 days, out of paying customers plus those.</li>
+    </ul>
+  </section>
+</div>
+
+<section class="panel">
+  <header class="panel-head"><h2>Week by week</h2><span class="small muted">saved each time this page is opened</span></header>
+  {% if history %}
+  <div class="table-wrap">
+    <table class="table dense">
+      <thead><tr><th>Week</th><th>Free checks</th><th>Pilots</th><th>Paying</th><th>Revenue / month</th><th>MSP partners</th><th>Demos</th><th>Waste found</th><th>Note</th></tr></thead>
+      <tbody>
+      {% for w in history %}
+        <tr>
+          <td>{{ w.label }}</td><td>{{ w.free_checks if w.free_checks is defined else '—' }}</td><td>{{ w.pilots if w.pilots is defined else '—' }}</td>
+          <td>{{ w.paid if w.paid is defined else '—' }}</td><td>{{ w.mrr|price('INR') if w.mrr is defined else '—' }}</td>
+          <td>{{ w.partners if w.partners is defined else '—' }}</td><td>{{ w.demos if w.demos is defined else '—' }}</td>
+          <td>{{ w.waste_inr|price('INR') if w.waste_inr is defined else '—' }}</td><td class="small">{{ w.note or '' }}</td>
+        </tr>
+      {% endfor %}
+      </tbody>
+    </table>
+  </div>
+  {% else %}<p class="muted pad">Nothing yet.</p>{% endif %}
+</section>
+
+<form class="panel" id="targets" method="post" action="/admin/scorecard/targets">
+  <input type="hidden" name="csrf" value="{{ csrf }}">
+  <header class="panel-head"><h2>Targets</h2><span class="small muted">the 90-day plan; change them after the first pilots</span></header>
+  <div class="pad">
+    <div class="form-grid">
+      {% for k, label in labels.items() %}
+      <label class="field"><span>{{ label }}</span><input type="number" name="{{ k }}" min="1" value="{{ goal[k] }}"></label>
+      {% endfor %}
+    </div>
+    <div class="btn-row form-actions"><button class="btn btn-ghost btn-sm" type="submit">Save targets</button></div>
+  </div>
+</form>
+{% endblock %}
