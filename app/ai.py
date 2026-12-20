@@ -28,7 +28,7 @@ LANGUAGES = {  # code: (name for the AI, name shown to people)
 }
 RTL = {"ar"}  # languages written right to left
 THREAT_CHECKS = {"EML-004", "EML-005", "EML-006", "APP-002"}  # findings that may mean someone has already broken in
-DAILY_LIMITS = {"chat": 40, "plan": 30, "briefing": 20}  # per company per day, to keep costs predictable
+DAILY_LIMITS = {"chat": 40, "plan": 30, "briefing": 20, "investigation": 20}  # per company per day, to keep costs predictable
 MAX_QUESTION = 1000
 MAX_EVIDENCE = 12
 HISTORY_TURNS = 10
@@ -195,6 +195,25 @@ PLAN_SCHEMA = {
 
 # ---------------------------------------------------------------- the assistant
 
+INVESTIGATION_SCHEMA = {
+    "type": "object", "additionalProperties": False,
+    "properties": {
+        "summary": {"type": "string"},
+        "likely_cause": {"type": "object", "additionalProperties": False,
+                         "properties": {"text": {"type": "string"}, "evidence": {"type": "array", "items": {"type": "string"}}}, "required": ["text", "evidence"]},
+        "timeline": {"type": "array", "items": {"type": "object", "additionalProperties": False, "properties": {
+            "when": {"type": "string"}, "what": {"type": "string"}, "evidence": {"type": "array", "items": {"type": "string"}}},
+            "required": ["when", "what", "evidence"]}},
+        "confidence": {"type": "string", "enum": ["low", "medium", "high"]},
+        "next_steps": {"type": "array", "items": {"type": "object", "additionalProperties": False, "properties": {
+            "step": {"type": "string"}, "why": {"type": "string"}, "evidence": {"type": "array", "items": {"type": "string"}}},
+            "required": ["step", "why", "evidence"]}},
+        "gaps": {"type": "array", "items": {"type": "string"}},
+    },
+    "required": ["summary", "likely_cause", "timeline", "confidence", "next_steps", "gaps"],
+}
+
+
 class Assistant:
     """Talks to Claude. `client` is an anthropic.Anthropic(); tests pass a fake with the same shape."""
 
@@ -284,6 +303,23 @@ class Assistant:
         ask += ("\n\nThe staff message is for the people who need to do something (empty if staff don't need to act): "
                 "friendly, under 80 words, no technical terms.")
         text = self._call(report, [{"role": "user", "content": ask}], schema=PLAN_SCHEMA, effort="medium",
+                          max_tokens=16000)
+        return masker.unmask(_json(text))
+
+    def investigate(self, dossier: str, masker: Masker, language: str = "en") -> dict:
+        """Explain one account investigation. The <report> here is the investigation's evidence, not the whole scan."""
+        ask = (f"The report above is an investigation of one person's account. Write it up in {self._language(language)} "
+               "for the business owner.\n"
+               "- `summary`: two or three sentences on what the evidence shows. The verdict was decided by fixed "
+               "rules (`verdict_by_rules`); explain it, don't change it.\n"
+               "- `likely_cause`: the most likely explanation, or say plainly that nothing points to a break-in.\n"
+               "- `timeline`: what happened, oldest first, only from dated evidence.\n"
+               "- `next_steps`: up to five, most urgent first.\n"
+               "- `gaps`: what we couldn't check and why it matters (from `could_not_check`), or empty.\n"
+               "Every timeline entry, the likely cause and every next step must list in `evidence` the ids (E1, E2, ...) "
+               "of the facts it rests on. Anything you can't back with an id, leave out: the app removes lines without "
+               "valid ids. Set `confidence` from how complete and how clear the evidence is.")
+        text = self._call(dossier, [{"role": "user", "content": ask}], schema=INVESTIGATION_SCHEMA, effort="medium",
                           max_tokens=16000)
         return masker.unmask(_json(text))
 

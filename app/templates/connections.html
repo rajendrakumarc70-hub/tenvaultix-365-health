@@ -1,0 +1,117 @@
+{% extends "base.html" %}
+{% block title %}Connections · {{ tenant.name or 'Your company' }} · Tenvaultix{% endblock %}
+{% block head %}<meta name="robots" content="noindex">{% endblock %}
+{% block content %}
+{%- set TONE = {'critical': 'bad', 'high': 'warn', 'medium': 'info'} -%}
+{%- set SEV = {'critical': 'Critical', 'high': 'High', 'medium': 'Medium'} -%}
+{%- set VERDICT = {'likely': ('bad', 'Likely compromised'), 'suspicious': ('warn', 'Suspicious'), 'clear': ('good', 'No signs found')} -%}
+{% macro investigate_button(upn, label='Investigate') -%}
+{% if can_investigate %}<form method="post" action="/app/investigate" class="inline-form" data-busy="Checking sign-ins, rules and apps… this takes up to a minute"><input type="hidden" name="csrf" value="{{ csrf }}"><input type="hidden" name="upn" value="{{ upn }}"><input type="hidden" name="back" value="/app/connections"><button class="btn btn-sky btn-sm" type="submit">{{ label }}</button></form>{% endif %}
+{%- endmacro %}
+<section class="page-head on-dark">
+  <div class="wrap">
+    <span class="eyebrow">Connections</span>
+    <h1>How the risks in your company connect</h1>
+    <p class="sub">One warning sign is a dot. An attack shows up as dots that join: the same outside address collecting mail from two people, or a suspicious account that is also an admin. Built from your latest scan with fixed rules.</p>
+  </div>
+</section>
+<div class="wrap narrow">
+  <p class="back-link"><a href="/app">← Back to the dashboard</a></p>
+
+  {% if not rel %}
+  <div class="card empty-state">
+    <h2>Run a scan to build your map</h2>
+    <p>The connections map is made during a scan. {% if latest %}Your latest report was made before this feature existed.{% else %}You don't have a report yet.{% endif %} Start a new scan from the dashboard and this page fills in when it finishes.</p>
+    <a class="btn btn-primary btn-sm" href="/app">Go to the dashboard</a>
+  </div>
+  {% else %}
+
+  <section class="report-section" id="insights">
+    <h2>What we found <span class="count">from the scan on {{ latest.started_at|date }}</span></h2>
+    {% if insights %}
+    <div class="insight-list">
+      {% for i in insights %}
+      <article class="card insight sev-{{ i.severity }}">
+        <div class="threat-top"><span class="chip tone-{{ TONE[i.severity] }}">{{ SEV[i.severity] }}</span></div>
+        <h3>{{ i.title }}</h3>
+        <p>{{ i.detail }}</p>
+        <ul class="insight-evidence small">{% for e in i.evidence %}<li>{{ e }}</li>{% endfor %}</ul>
+        {% if can_investigate %}
+        <div class="btn-row">{% for upn in i.people[:3] %}{{ investigate_button(upn, 'Investigate ' ~ names.get(upn, upn)) }}{% endfor %}</div>
+        {% endif %}
+      </article>
+      {% endfor %}
+    </div>
+    {% else %}
+    <div class="card threat-clear"><p><span class="chip tone-good">No linked risks</span> None of the warning signs in your report connect to each other or to an admin account.</p></div>
+    {% endif %}
+  </section>
+
+  {% if flagged %}
+  <section class="report-section" id="people">
+    <h2>People with warning signs <span class="count">{{ flagged|length }}</span></h2>
+    {% for item in flagged %}{% set p = item.p %}{% set g = item.map %}
+    <article class="card person-map" id="p-{{ loop.index }}">
+      <div class="person-head">
+        <div>
+          <h3>{{ p.name }}</h3>
+          <p class="muted small">{{ p.upn }}{% if p.global_admin %} · Global Administrator{% elif p.roles %} · admin{% endif %}{% if p.mfa is sameas false %} · no MFA{% endif %}{% if p.enabled is sameas false %} · blocked from signing in{% endif %}</p>
+        </div>
+        {{ investigate_button(p.upn) }}
+      </div>
+      <div class="chip-row">{% for f in p.flags %}<span class="chip tone-warn">{{ f }}</span>{% endfor %}</div>
+      {% if g.nodes %}
+      <svg class="map" viewBox="0 0 {{ g.w }} {{ g.h }}" role="img" aria-label="What {{ p.name }} is connected to">
+        {% for n in g.nodes %}<line class="map-edge k-{{ n.kind }}" x1="{{ g.cx }}" y1="{{ g.cy }}" x2="{{ n.x }}" y2="{{ n.y }}"/>{% endfor %}
+        <circle class="map-center{{ ' risky' if g.risky }}" cx="{{ g.cx }}" cy="{{ g.cy }}" r="30"/>
+        <text class="map-center-label" x="{{ g.cx }}" y="{{ g.cy + 50 }}" text-anchor="middle">{{ g.center }}</text>
+        {% for n in g.nodes %}
+        <g class="map-node k-{{ n.kind }}">
+          <title>{{ n.caption }}: {{ n.full }}</title>
+          <circle cx="{{ n.x }}" cy="{{ n.y }}" r="13"/>
+          <text class="map-caption" x="{{ n.x }}" y="{{ n.ty }}" text-anchor="middle">{{ n.caption }}</text>
+          <text class="map-label" x="{{ n.x }}" y="{{ n.ty2 }}" text-anchor="middle">{{ n.label }}</text>
+        </g>
+        {% endfor %}
+      </svg>
+      {% endif %}
+      <h4>If this account is in the wrong hands, the attacker can reach</h4>
+      <ul class="reach small">{% for r in item.reach %}<li>{{ r }}</li>{% endfor %}</ul>
+    </article>
+    {% endfor %}
+  </section>
+  {% endif %}
+
+  {% if clean_admins %}
+  <section class="report-section" id="admins">
+    <h2>Admins with no warning signs <span class="count">{{ clean_admins|length }}</span></h2>
+    <p class="muted small">Admins hold the keys to your whole company, so we keep them on the map even when nothing is wrong.</p>
+    <ul class="admin-list">
+      {% for p in clean_admins %}
+      <li class="card"><div><strong>{{ p.name }}</strong><span class="muted small">{{ p.roles|join(', ') }}{% if p.mfa is sameas false %} · no MFA{% endif %}</span></div>{{ investigate_button(p.upn, 'Check') }}</li>
+      {% endfor %}
+    </ul>
+  </section>
+  {% endif %}
+  {% endif %}
+
+  {% if role == 'owner' %}
+  <section class="report-section" id="investigations">
+    <h2>Investigations <span class="count">kept for 90 days</span></h2>
+    {% if investigations %}
+    <ul class="inv-list">
+      {% for inv in investigations %}
+      <li class="card"><a href="/app/investigations/{{ inv.id }}"><strong>{{ inv.name or inv.upn }}</strong></a> <span class="chip tone-{{ VERDICT[inv.verdict][0] }}">{{ VERDICT[inv.verdict][1] }}</span><span class="muted small">{{ inv.created_at|date }} by {{ inv.by_email }}{% if inv.story_at %} · AI explained{% endif %}</span></li>
+      {% endfor %}
+    </ul>
+    {% else %}
+    <p class="muted">No investigations yet. Press Investigate next to a person to check their recent sign-ins, security changes, inbox rules and apps in one go.</p>
+    {% endif %}
+    {% if not can_investigate %}<p class="muted small">Investigations need an active trial or licence.</p>{% endif %}
+  </section>
+  {% else %}
+  <p class="muted small section-gap">The person who connected your company can investigate any account from this page.</p>
+  {% endif %}
+  <p class="muted small section-gap">Investigations only read from Microsoft 365. Nothing in your company is changed, and the AI never decides the verdict: fixed rules do, and every point links to the evidence behind it.</p>
+</div>
+{% endblock %}

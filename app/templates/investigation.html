@@ -1,0 +1,119 @@
+{% extends "base.html" %}
+{% block title %}Investigation: {{ data.subject.name }} · Tenvaultix{% endblock %}
+{% block head %}<meta name="robots" content="noindex">{% endblock %}
+{% block content %}
+{%- set v = data.verdict -%}
+{%- set CONF = {'low': 'Low confidence', 'medium': 'Medium confidence', 'high': 'High confidence'} -%}
+{% macro cite(ids) -%}
+{% for i in ids %}{% if i in evidence %}<a class="cite" href="#{{ i }}" title="{{ evidence[i].text }}">{{ i }}</a>{% endif %}{% endfor %}
+{%- endmacro %}
+<section class="page-head on-dark">
+  <div class="wrap">
+    <span class="eyebrow">Account investigation</span>
+    <h1>{{ data.subject.name }}</h1>
+    <p class="sub">{{ data.subject.upn }} · checked {{ inv.created_at|date }} by {{ inv.by_email }}</p>
+  </div>
+</section>
+<div class="wrap narrow">
+  <p class="back-link no-print"><a href="/app/connections">← Back to connections</a></p>
+
+  <div class="verdict v-{{ v.tone }}" id="verdict">
+    <p class="verdict-label">{{ v.label }}</p>
+    <p>{{ v.meaning }}{% if v.impact == 'high' and v.key != 'clear' %} <b>High impact:</b> {% if v.global_admin %}this is a Global Administrator, so the whole company is at risk.{% else %}this account has admin powers or an app with access to company data.{% endif %}{% endif %}</p>
+    {% if v.key == 'likely' and (settings.booking_url or settings.contact_email) %}<p><a href="{{ settings.booking_url or ('mailto:' ~ settings.contact_email ~ '?subject=Urgent:%20possible%20break-in') }}">Contact the Tenvaultix team now</a> if you'd like help today.</p>{% endif %}
+    <p class="muted small">Decided by fixed rules from the evidence below, not by AI.</p>
+  </div>
+
+  {% if data.signals %}
+  <section class="report-section" id="signals">
+    <h2>Why <span class="count">{{ data.signals|length }} warning sign{{ 's' if data.signals|length != 1 }}</span></h2>
+    <ul class="signal-list">
+      {% for s in data.signals %}<li class="card"><span class="signal-weight w{{ s.points }}" aria-label="weight {{ s.points }}">{{ '●' * s.points }}</span><span>{{ s.text }}</span><span class="cites">{{ cite(s.evidence) }}</span></li>{% endfor %}
+    </ul>
+  </section>
+  {% endif %}
+
+  <section class="report-section" id="story">
+    <h2>What probably happened <span class="count">AI explanation</span></h2>
+    {% if story %}
+    <div class="card ai-story" lang="{{ story.language or language }}" dir="{{ 'rtl' if (story.language or language) in ai.rtl else 'ltr' }}">
+      <p class="ai-summary">{{ story.summary }}</p>
+      {% if story.likely_cause %}<p><b>Most likely:</b> {{ story.likely_cause.text }} <span class="cites">{{ cite(story.likely_cause.evidence) }}</span></p>{% endif %}
+      {% if story.timeline %}
+      <h3>In order</h3>
+      <ol class="story-timeline">{% for t in story.timeline %}<li><span class="muted small">{{ t.when }}</span> {{ t.what }} <span class="cites">{{ cite(t.evidence) }}</span></li>{% endfor %}</ol>
+      {% endif %}
+      {% if story.next_steps %}
+      <h3>What to do next</h3>
+      <ol class="ai-steps">{% for s in story.next_steps %}<li><b>{{ s.step }}</b><span>{{ s.why }} {{ cite(s.evidence) }}</span></li>{% endfor %}</ol>
+      {% endif %}
+      {% if story.gaps %}<h3>What we couldn't check</h3><ul class="small">{% for g in story.gaps %}<li>{{ g }}</li>{% endfor %}</ul>{% endif %}
+      <p class="muted small">{{ CONF.get(story.confidence, '') }} · written by AI on {{ inv.story_at|date }} with names and email addresses hidden from it. Every point links to its evidence{% if story.dropped %}; {{ story.dropped }} point{{ 's' if story.dropped != 1 }} without evidence {{ 'were' if story.dropped != 1 else 'was' }} removed{% endif %}.</p>
+    </div>
+    {% endif %}
+    {% if not ai.enabled %}
+    <p class="muted">{% if not ai.available %}The AI assistant isn't set up on this server yet.{% else %}The AI assistant is switched off for your company. Switch it on from any report to get a plain-language explanation.{% endif %} The verdict and evidence on this page don't need it.</p>
+    {% else %}
+    {% if not story %}<p>The AI reads the evidence (with names and email addresses hidden), explains what probably happened in order, and points to the evidence for every statement. It can't change the verdict.</p>{% endif %}
+    <form method="post" action="/app/investigations/{{ inv.id }}/explain" class="ai-row no-print" data-busy="Explaining the evidence… this takes up to a minute">
+      <input type="hidden" name="csrf" value="{{ csrf }}">
+      <label class="sr-only" for="inv-lang">Language</label>
+      <select id="inv-lang" name="language" class="ai-lang">{% for code, names in ai.languages.items() %}<option value="{{ code }}"{% if code == (story.language if story else language) %} selected{% endif %}>{{ names[1] }}</option>{% endfor %}</select>
+      <button class="btn {{ 'btn-ghost btn-sm' if story else 'btn-sky' }}" type="submit">{{ 'Explain again' if story else 'Explain with AI' }}</button>
+    </form>
+    <p class="muted small no-print">{{ used }} of {{ limit }} AI explanations used today.</p>
+    {% endif %}
+  </section>
+
+  {% if data.steps %}
+  <section class="report-section" id="steps">
+    <h2>Recommended steps <span class="count">you or your admin make these changes</span></h2>
+    <ol class="inv-steps">
+      {% for s in data.steps %}
+      <li class="card">
+        <h3>{{ s.title }}</h3>
+        <p class="small"><b>Where:</b> {{ s.where }}</p>
+        <dl class="explain">
+          <dt>Why</dt><dd>{{ cite(s.why) }}</dd>
+          <dt>What changes</dt><dd>{{ s.changes }}</dd>
+          <dt>What might stop working</dt><dd>{{ s.breaks }}</dd>
+          <dt>How to undo it</dt><dd>{{ s.undo }}</dd>
+        </dl>
+      </li>
+      {% endfor %}
+    </ol>
+    <p class="muted small">Tenvaultix doesn't make these changes for you. They're listed with the reason and the way back, so you can decide.</p>
+  </section>
+  {% endif %}
+
+  {% if data.reach %}
+  <section class="report-section" id="reach">
+    <h2>What this account can reach</h2>
+    <ul class="reach">{% for r in data.reach %}<li>{{ r }}</li>{% endfor %}</ul>
+  </section>
+  {% endif %}
+
+  <section class="report-section" id="evidence">
+    <h2>Evidence <span class="count">{{ data.evidence|length }} fact{{ 's' if data.evidence|length != 1 }} from Microsoft 365</span></h2>
+    <ul class="evidence-list">
+      {% for e in data.evidence %}
+      <li id="{{ e.id }}" class="card ev{{ ' ev-' ~ e.weight if e.weight }}"><span class="ev-id">{{ e.id }}</span><div><p>{{ e.text }}</p><p class="muted small">{{ e.when or 'Current state' }} · {{ e.source }}</p></div></li>
+      {% endfor %}
+    </ul>
+  </section>
+
+  {% if data.unknowns %}
+  <section class="report-section" id="unknowns">
+    <h2>What we couldn't check</h2>
+    <ul class="small">{% for u in data.unknowns %}<li>{{ u }}</li>{% endfor %}</ul>
+    <p class="muted small">A clear result only covers what we could read. Missing parts can hide signs of a break-in.</p>
+  </section>
+  {% endif %}
+
+  <div class="btn-row no-print section-gap">
+    <button class="btn btn-ghost btn-sm" type="button" data-print>Print or save as PDF</button>
+    <form method="post" action="/app/investigate" class="inline-form" data-busy="Checking again…"><input type="hidden" name="csrf" value="{{ csrf }}"><input type="hidden" name="upn" value="{{ data.subject.upn }}"><input type="hidden" name="back" value="/app/investigations/{{ inv.id }}"><button class="btn btn-ghost btn-sm" type="submit">Check again now</button></form>
+  </div>
+  <p class="muted small">Read-only: this investigation looked at the last 14 days of sign-ins and 30 days of security changes. Nothing in your company was changed. Kept for 90 days.</p>
+</div>
+{% endblock %}

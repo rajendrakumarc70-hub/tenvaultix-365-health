@@ -26,6 +26,8 @@
   <ul>
     <li><strong>Your report findings:</strong> the result of each check, including the names and email addresses of accounts a finding is about (for example, "these 3 people have no MFA"). That's what makes the report useful.</li>
     <li><strong>Email threat alerts:</strong> for 30 days, the alerts Microsoft raised about phishing, spam and hacked accounts: the alert name, the people involved and, for suspicious emails, the subject, sender and whether it reached the inbox. Never the content of any email.</li>
+    <li><strong>Connections map:</strong> with each report, the people involved in a warning sign (such as forwarding, a hidden inbox rule, an unverified app or a Microsoft alert) and the admins, with what they're linked to. Nobody else.</li>
+    <li><strong>Account investigations:</strong> only when the owner presses Investigate for a person, we read that person's sign-ins for the last 14 days (time, city and country, the app used, success or failure), the security changes to their account for the last 30 days, their MFA methods, inbox rules, approved apps and admin roles, and keep the facts we found for 90 days (at most 50 per company), so the owner can come back to them. Only the owner can run or see them, and each one is logged with who ran it.</li>
     <li><strong>Who can see the reports:</strong> the email addresses of the owner and the people they add.</li>
     <li><strong>Basic company details:</strong> your organization's name and Microsoft tenant ID.</li>
     <li><strong>Azure cost totals</strong> (if shared): this month's totals per day, service and subscription name, refreshed at most once an hour.</li>
@@ -33,15 +35,16 @@
     <li><strong>Error records:</strong> when something fails (a sign-in, a scan, an Azure read), the time, Microsoft's error code and message, so we can fix it. We keep the most recent 500 across all customers.</li>
   </ul>
   <p>Reports are kept for {% if settings.keep_reports_days %}{{ (settings.keep_reports_days / 30.4)|round|int }} months; older ones are deleted automatically, except your latest report{% else %}as long as your company stays connected{% endif %}.</p>
-  <p>We don't store raw copies of your directory, mailbox settings or logs. Each scan reads them, works out the findings and discards the rest.</p>
+  <p>We don't store raw copies of your directory, mailbox settings or logs. Each scan or investigation reads them, works out the findings and discards the rest.</p>
 
   <h2>AI assistant (optional)</h2>
-  <p>The AI assistant is off until the person who connected your company switches it on. When it's on and someone asks for a briefing, a question answered or a fix plan, we send that one report to Anthropic's Claude AI service to write the answer:</p>
+  <p>The AI assistant is off until the person who connected your company switches it on. When it's on and someone asks for a briefing, a question answered, a fix plan or an investigation explained, we send that one report (or that one investigation's facts) to Anthropic's Claude AI service to write the answer:</p>
   <ul>
-    <li><strong>What is sent:</strong> the report's check results and settings, and the question typed. Never email content, files or passwords.</li>
+    <li><strong>What is sent:</strong> the report's check results and settings, and the question typed; for an investigation, its facts (for example "signed in from Lagos, Nigeria"). Never email content, files or passwords.</li>
     <li><strong>What is hidden first:</strong> people's names and email addresses, and your company's own domains, are replaced with labels such as "Person 3" before sending. The real names are put back only on our side, when the answer is shown to you.</li>
     <li><strong>What Anthropic does with it:</strong> processes it to write the answer, under Anthropic's commercial terms, which don't allow it to be used to train their models.</li>
-    <li><strong>What we keep:</strong> the briefings, plans and questions with their answers, alongside the report. They're deleted with the report, or at once when you disconnect.</li>
+    <li><strong>What we keep:</strong> the briefings, plans and questions with their answers, alongside the report, and an investigation's explanation with the investigation. They're deleted with the report or investigation, or at once when you disconnect.</li>
+    <li><strong>What it can't do:</strong> change the verdict of an investigation (fixed rules decide it) or change anything in your company. Every statement in an explanation must point to a fact we read; ones that don't are removed before you see them.</li>
   </ul>
   <p>Switch it off any time from your report; nothing more is sent after that.</p>
 

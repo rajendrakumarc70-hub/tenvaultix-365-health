@@ -26,7 +26,8 @@ from starlette.responses import PlainTextResponse
 
 from markupsafe import Markup, escape
 
-from . import ai, azure_costs, blueprint, demo, email_threats, fixes, licensing, payments, problems, safety, scheduler
+from . import (ai, azure_costs, blueprint, demo, email_threats, fixes, investigate, licensing, payments, problems,
+               relations, safety, scheduler)
 from .billing import add_billing
 from .auth import LoginError, MicrosoftAuth, consent_error_message, is_consent_admin
 from .checks import catalog, results_for_domain, run_checks
@@ -242,6 +243,7 @@ def create_app(settings: Settings | None = None, store: Store | None = None,
     templates.env.filters["cost"] = azure_costs.fmt_money
     templates.env.filters["price"] = licensing.price_text
     templates.env.filters["day"] = lambda d: d.strftime("%d %b %Y") if d else ""
+    templates.env.filters["upn"] = lambda person: relations.split_person(person)[1]
     templates.env.filters["isoday"] = lambda s: datetime.fromisoformat(str(s)[:10]).strftime("%d %b %Y") if s else ""
     templates.env.filters["compact"] = azure_costs.compact
     templates.env.tests["onmicrosoft"] = lambda d: str(d).endswith(".onmicrosoft.com")
@@ -676,7 +678,8 @@ def create_app(settings: Settings | None = None, store: Store | None = None,
                       licence=licence_view(tenant, latest), scanning_allowed=can_scan(tenant),
                       billing_on=razorpay is not None, renewing=tenant["id"] in store.renewing_tenants(),
                       threats=email_threats.view(store.list_email_alerts(tenant["id"])),
-                      threats_blocked="email_alerts" in ((latest or {}).get("meta") or {}).get("no_permission", []))
+                      threats_blocked="email_alerts" in ((latest or {}).get("meta") or {}).get("no_permission", []),
+                      connections=((latest or {}).get("meta") or {}).get("relations"))
 
     @app.get("/app/threats")
     def threats_page(request: Request):
@@ -688,7 +691,131 @@ def create_app(settings: Settings | None = None, store: Store | None = None,
         latest = store.latest_scan(tenant["id"])
         return render(request, "threats.html", tenant=tenant, role=role,
                       threats=email_threats.view(store.list_email_alerts(tenant["id"])),
-                      threats_blocked="email_alerts" in ((latest or {}).get("meta") or {}).get("no_permission", []))
+                      threats_blocked="email_alerts" in ((latest or {}).get("meta") or {}).get("no_permission", []),
+                      can_investigate=role == "owner" and can_scan(tenant))
+
+    # ------------------------------------------------------------ connections and account investigations
+
+    def latest_relations(tenant: dict) -> tuple[dict | None, dict | None]:
+        """The newest scan and its connections map (None for scans made before the map existed)."""
+        latest = store.latest_scan(tenant["id"])
+        return latest, ((latest or {}).get("meta") or {}).get("relations")
+
+    def person_findings(latest: dict | None, upn: str) -> list[dict]:
+        """The report's problem lines that name this person, as evidence for an investigation."""
+        found = []
+        for r in (latest or {}).get("results") or []:
+            if r["status"] not in ("fail", "warn"):
+                continue
+            for line in r.get("evidence") or []:
+                if upn in str(line).lower():
+                    found.append({"title": r["title"], "line": str(line)})
+        return found[:8]
+
+    @app.get("/app/connections")
+    def connections_page(request: Request):
+        user, tenant, role = membership(request)
+        if not user:
+            return RedirectResponse("/login?next=/app/connections", status_code=303)
+        if not (tenant and role):
+            return RedirectResponse("/app", status_code=303)
+        latest, rel = latest_relations(tenant)
+        people = (rel or {}).get("people") or []
+        flagged = [{"p": p, "map": relations.graph(p), "reach": relations.reach(p)} for p in people if p["flags"]]
+        return render(request, "connections.html", tenant=tenant, role=role, latest=latest, rel=rel,
+                      insights=(rel or {}).get("insights") or [], flagged=flagged[:15],
+                      clean_admins=[p for p in people if not p["flags"] and p["roles"]],
+                      names={p["upn"]: p["name"] for p in people},
+                      investigations=store.list_investigations(tenant["id"], 10) if role == "owner" else [],
+                      can_investigate=role == "owner" and can_scan(tenant))
+
+    @app.post("/app/investigate")
+    def investigate_start(request: Request, csrf: str = Form(""), upn: str = Form(""), back: str = Form("")):
+        user, tenant, role = membership(request)
+        back = RedirectResponse(_safe_next(back or "/app/connections"), status_code=303)
+        if not (tenant and role) or not csrf_ok(request, csrf):
+            return back
+        upn = upn.strip().lower()
+        if role != "owner":
+            flash(request, "Only the person who connected your company can investigate accounts.", "warn")
+        elif not EMAIL_RE.match(upn):
+            flash(request, "Choose a person to investigate.", "warn")
+        elif stopped():
+            flash(request, "Investigations are paused for maintenance. Please try again later.", "warn")
+        elif not can_scan(tenant):
+            flash(request, "Investigations need an active trial or licence. Contact Tenvaultix to keep going.", "warn")
+        elif store.investigations_today(tenant["id"]) >= investigate.PER_DAY:
+            flash(request, "Your company has reached today's limit for investigations. It resets in 24 hours.", "warn")
+        else:
+            latest, rel = latest_relations(tenant)
+            person = next((p for p in (rel or {}).get("people") or [] if p["upn"] == upn), None)
+            alerts = [email_threats.explain(a["data"], a.get("first_seen")) for a in store.list_email_alerts(tenant["id"])
+                      if any(relations.split_person(w)[1] == upn for w in a["data"].get("people") or [])]
+            domains = ((latest or {}).get("meta") or {}).get("domains") or []
+            try:
+                data = investigate.Investigation(graph_factory(tenant["id"]), domains).run(
+                    upn, alerts, person_findings(latest, upn), person)
+            except GraphError as exc:
+                if exc.status == 404:
+                    flash(request, f"We couldn't find {upn} in your company's directory.", "warn")
+                else:
+                    record("investigate", f"graph-{exc.status}", str(exc)[:300], tenant["id"])
+                    flash(request, f"Microsoft didn't answer the investigation (error {exc.status}). Please try again "
+                                   "in a few minutes.", "warn")
+                return back
+            except AuthError as exc:
+                record("investigate", "auth", str(exc)[:300], tenant["id"])
+                flash(request, "We couldn't sign in to your company's Microsoft 365. Check the connection on the "
+                               "dashboard.", "warn")
+                return back
+            inv_id = store.add_investigation(tenant["id"], data, user["email"])
+            store.add_audit(user["email"], "investigate", f"{tenant['id']}: {upn}", client_ip(request))
+            log.info("Investigation %s of %s for %s by %s", inv_id, upn, tenant["id"], user["email"])
+            return RedirectResponse(f"/app/investigations/{inv_id}", status_code=303)
+        return back
+
+    def owned_investigation(request: Request, inv_id: int):
+        user, tenant, role = membership(request)
+        inv = store.investigation(tenant["id"], inv_id) if tenant and role == "owner" else None
+        return user, tenant, role, inv
+
+    @app.get("/app/investigations/{inv_id}")
+    def investigation_page(request: Request, inv_id: int, lang: str = ""):
+        user, tenant, role, inv = owned_investigation(request, inv_id)
+        if not user:
+            return RedirectResponse(f"/login?next=/app/investigations/{inv_id}", status_code=303)
+        if not inv:
+            return message(request, "Investigation not found", "This investigation doesn't exist, has expired, or "
+                           "only the person who connected your company can see it.", status_code=404,
+                           actions=[("Go to dashboard", "/app")])
+        data = inv["data"]
+        return render(request, "investigation.html", tenant=tenant, inv=inv, data=data, story=inv["story"],
+                      evidence={e["id"]: e for e in data["evidence"]}, ai=ai_state(tenant, role),
+                      language=ai_language(tenant, lang), used=store.ai_used_today(tenant["id"], "investigation"),
+                      limit=ai.DAILY_LIMITS["investigation"],
+                      timeline=sorted((e for e in data["evidence"] if e["at"]), key=lambda e: e["at"], reverse=True))
+
+    @app.post("/app/investigations/{inv_id}/explain")
+    def investigation_explain(request: Request, inv_id: int, csrf: str = Form(""), language: str = Form("")):
+        user, tenant, role, inv = owned_investigation(request, inv_id)
+        page = RedirectResponse(f"/app/investigations/{inv_id}#story", status_code=303)
+        if not inv or not csrf_ok(request, csrf):
+            return page
+        blocked = ai_blocked(tenant, "investigation")
+        if blocked:
+            flash(request, blocked, "warn")
+            return page
+        lang = ai_language(tenant, language)
+        try:
+            latest = store.latest_scan(tenant["id"])
+            masker = ai.Masker(((latest or {}).get("meta") or {}).get("domains"))
+            story = assistant.investigate(investigate.dossier(inv["data"], masker), masker, lang)
+            story, dropped = investigate.verify(story, investigate.evidence_ids(inv["data"]))
+            story.update(dropped=dropped, language=lang)
+            store.set_investigation_story(tenant["id"], inv_id, story)
+        except Exception as exc:
+            ai_failed(request, tenant, exc)
+        return page
 
     def licence_view(tenant: dict, latest: dict | None) -> dict:
         """The company's plan and licence, as its dashboard shows them."""

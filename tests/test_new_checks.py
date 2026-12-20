@@ -48,7 +48,7 @@ def test_premium_tenant_collects_the_new_sections():
                                      "why": "moves and marks as read emails mentioning 'Invoice'"}]
     # Microsoft's own apps and harmless permissions are left out
     assert snap["app_consents"] == [{"app": "PDF Helper", "publisher": None, "verified": False, "everyone": False,
-                                     "people": 1, "can": ["change all files", "read email"]}]
+                                     "people": 1, "people_ids": ["u2"], "can": ["change all files", "read email"]}]
     assert snap["app_credentials"][0]["app"] == "Accounts sync"
     assert snap["score_actions"] == [{"title": "Ensure all users can complete multifactor authentication",
                                       "points": 7.0, "url": None}]

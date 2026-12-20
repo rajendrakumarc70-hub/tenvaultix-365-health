@@ -39,6 +39,7 @@
       {% endif %}
       <p class="muted small">Microsoft's alert: {{ a.title }}{% if a.severity not in ('unknown', '') %} · severity {{ a.severity }}{% endif %}</p>
       <div class="btn-row">
+        {% if can_investigate and a.active %}{% for who in a.people[:2] %}{% set u = who|upn %}{% if u %}<form method="post" action="/app/investigate" class="inline-form" data-busy="Checking sign-ins, rules and apps…"><input type="hidden" name="csrf" value="{{ csrf }}"><input type="hidden" name="upn" value="{{ u }}"><input type="hidden" name="back" value="/app/threats#a-{{ a.id }}"><button class="btn btn-sky btn-sm" type="submit">Investigate {{ who.split(' (')[0] }}</button></form>{% endif %}{% endfor %}{% endif %}
         {% if a.url %}<a class="btn btn-ghost btn-sm" href="{{ a.url }}" target="_blank" rel="noopener noreferrer">Open in Microsoft Defender</a>{% endif %}
         {% if a.link and a.active %}<a class="btn btn-ghost btn-sm" href="{{ a.link }}" target="_blank" rel="noopener noreferrer">Restricted entities</a>{% endif %}
       </div>

@@ -5,7 +5,7 @@ import logging
 from datetime import datetime, timedelta
 from typing import Callable
 
-from . import blueprint, licensing
+from . import blueprint, licensing, relations
 from .problems import code_for, graph_code
 from .checks import run_checks
 from .collector import NO_PERMISSION
@@ -34,6 +34,7 @@ def run_scan(store: Store, tenant_id: str, collect: CollectFn, scan_id: int | No
             "domains": [d["name"] for d in snapshot["tenant"].get("domains", [])],
             "facts": blueprint.facts(snapshot),  # counts for the office drawing
             "no_permission": sorted(s for s, why in snapshot.get("unavailable", {}).items() if why == NO_PERMISSION),
+            "relations": relations.build(snapshot),  # risky people and how they connect (see relations.py)
         }
         store.finish_scan(scan_id, results, summary, meta)
         if snapshot.get("email_alerts") is not None:

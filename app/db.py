@@ -251,6 +251,19 @@ CREATE TABLE IF NOT EXISTS email_alerts (     -- Microsoft's phishing/spam alert
     PRIMARY KEY (tenant_id, id)
 );
 CREATE INDEX IF NOT EXISTS email_alerts_by_time ON email_alerts(tenant_id, created);
+CREATE TABLE IF NOT EXISTS investigations (   -- account investigations someone ran: evidence and verdict, kept 90 days
+    id {id},
+    tenant_id TEXT NOT NULL REFERENCES tenants(id) ON DELETE CASCADE,
+    upn TEXT NOT NULL,
+    name TEXT,
+    verdict TEXT NOT NULL,                     -- likely | suspicious | clear (decided by fixed rules)
+    data TEXT NOT NULL,                        -- the evidence, signals and steps (JSON)
+    story TEXT,                                -- the AI's write-up (JSON), only if the owner asked for one
+    story_at TEXT,
+    by_email TEXT,
+    created_at TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS investigations_by_tenant ON investigations(tenant_id, id);
 CREATE TABLE IF NOT EXISTS webhook_events (   -- Razorpay notifications already handled, so a repeat does nothing
     id TEXT PRIMARY KEY,
     event TEXT NOT NULL,
@@ -275,9 +288,10 @@ SESSION_TOUCH = timedelta(minutes=5)  # how often a session's "last seen" time i
 # Full backups and copies between databases: parents before children. Sessions and leases are never copied.
 TABLES = ("plans", "options", "accounts", "licence_events", "licences", "tenants", "members", "scans", "fixes",
           "problems", "audit", "azure_costs", "ai_settings", "ai_notes", "ai_messages", "billing_profiles", "rzp_plans",
-          "subscriptions", "invoices", "email_alerts")
+          "subscriptions", "invoices", "email_alerts", "investigations")
 SERIAL_TABLES = ("scans", "fixes", "problems", "licence_events", "audit", "licences", "ai_notes", "ai_messages",
-                 "invoices")
+                 "invoices", "investigations")
+KEEP_INVESTIGATIONS = (90, 50)  # days, and at most this many per company
 LICENCE_COLUMNS = ("code", "plan", "months", "seats", "note", "status", "tenant_id", "assigned_at", "assigned_by",
                    "created_at", "created_by")
 KEY_LETTERS = "ABCDEFGHJKMNPQRSTUVWXYZ23456789"  # no 0/O, 1/I/L: easy to read out on the phone
@@ -792,6 +806,46 @@ class Store:
         with self._conn() as db:
             rows = db.all("SELECT * FROM email_alerts WHERE tenant_id = ? ORDER BY created DESC", (tenant_id,))
         return [{**r, "data": json.loads(r["data"])} for r in rows]
+
+    # ---------------------------------------------------------------- account investigations
+
+    def add_investigation(self, tenant_id: str, data: dict, by: str) -> int:
+        days, most = KEEP_INVESTIGATIONS
+        with self._conn() as db:
+            db.execute("INSERT INTO investigations (tenant_id, upn, name, verdict, data, by_email, created_at) "
+                       "VALUES (?, ?, ?, ?, ?, ?, ?)",
+                       (tenant_id, data["subject"]["upn"], data["subject"]["name"], data["verdict"]["key"],
+                        json.dumps(data, ensure_ascii=False), by, _iso(utcnow())))
+            row = db.one("SELECT MAX(id) AS id FROM investigations WHERE tenant_id = ?", (tenant_id,))
+            db.execute("DELETE FROM investigations WHERE tenant_id = ? AND created_at < ?",
+                       (tenant_id, _iso(utcnow() - timedelta(days=days))))
+            keep = db.all("SELECT id FROM investigations WHERE tenant_id = ? ORDER BY id DESC LIMIT ?", (tenant_id, most))
+            if len(keep) == most:
+                db.execute("DELETE FROM investigations WHERE tenant_id = ? AND id < ?", (tenant_id, keep[-1]["id"]))
+        return row["id"]
+
+    def investigation(self, tenant_id: str, inv_id: int) -> dict | None:
+        with self._conn() as db:
+            row = db.one("SELECT * FROM investigations WHERE tenant_id = ? AND id = ?", (tenant_id, inv_id))
+        if not row:
+            return None
+        return {**row, "data": json.loads(row["data"]), "story": json.loads(row["story"]) if row["story"] else None}
+
+    def list_investigations(self, tenant_id: str, limit: int = 20) -> list[dict]:
+        with self._conn() as db:
+            return db.all("SELECT id, upn, name, verdict, by_email, created_at, story_at FROM investigations "
+                          "WHERE tenant_id = ? ORDER BY id DESC LIMIT ?", (tenant_id, limit))
+
+    def set_investigation_story(self, tenant_id: str, inv_id: int, story: dict) -> None:
+        with self._conn() as db:
+            db.execute("UPDATE investigations SET story = ?, story_at = ? WHERE tenant_id = ? AND id = ?",
+                       (json.dumps(story, ensure_ascii=False), _iso(utcnow()), tenant_id, inv_id))
+
+    def investigations_today(self, tenant_id: str) -> int:
+        with self._conn() as db:
+            row = db.one("SELECT COUNT(*) AS n FROM investigations WHERE tenant_id = ? AND created_at >= ?",
+                         (tenant_id, _iso(utcnow() - timedelta(days=1))))
+        return row["n"]
 
     def add_licence_event(self, tenant_id: str, by: str, summary: str) -> None:
         with self._conn() as db:
@@ -1314,6 +1368,9 @@ class Store:
             if kind == "chat":
                 row = db.one("SELECT COUNT(*) AS n FROM ai_messages WHERE tenant_id = ? AND role = 'user' "
                              "AND created_at >= ?", (tenant_id, since))
+            elif kind == "investigation":
+                row = db.one("SELECT COUNT(*) AS n FROM investigations WHERE tenant_id = ? AND story_at >= ?",
+                             (tenant_id, since))
             else:
                 row = db.one("SELECT COUNT(*) AS n FROM ai_notes WHERE tenant_id = ? AND kind = ? AND created_at >= ?",
                              (tenant_id, kind, since))

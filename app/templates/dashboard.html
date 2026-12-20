@@ -109,6 +109,23 @@
     {% with limit=3, full=false %}{% include "_threats_list.html" %}{% endwith %}
   </section>
 
+  <section class="report-section" id="connections">
+    <h2>Connections <span class="count">how warning signs link up across people, admins, apps and outside addresses</span></h2>
+    <div class="card cost-summary">
+      {% if connections %}{% set ins = connections.insights %}
+      {% if ins %}
+      <div><b class="cost-big">{{ ins|length }} linked risk{{ 's' if ins|length != 1 }}</b><span class="muted"> · most serious: {{ ins[0].title }}</span></div>
+      {% else %}
+      <p>None of the warning signs in your report connect to each other or to an admin account.</p>
+      {% endif %}
+      <a class="btn btn-primary btn-sm" href="/app/connections">{{ 'See connections and investigate' if role == 'owner' else 'See connections' }}</a>
+      {% else %}
+      <p>See which warning signs connect, and investigate any account's sign-ins, security changes, inbox rules and apps in one go. Your map is built at the next scan.</p>
+      <a class="btn btn-primary btn-sm" href="/app/connections">See connections</a>
+      {% endif %}
+    </div>
+  </section>
+
   <section class="report-section" id="azure">
     <h2>Azure spend <span class="count">read-only, from Azure Cost Management</span></h2>
     <div class="card cost-summary">

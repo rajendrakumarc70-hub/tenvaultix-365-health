@@ -386,6 +386,7 @@ class Collector:
             verified = (sp.get("verifiedPublisher") or {}).get("displayName")
             found.append({"app": sp.get("displayName") or "Unknown app", "publisher": verified or sp.get("publisherName"),
                           "verified": bool(verified), "everyone": app["everyone"], "people": len(app["people"]),
+                          "people_ids": sorted(app["people"]),  # for the connections map; never shown or stored
                           "can": sorted({RISKY_SCOPES[s] for s in app["scopes"]})})
         return sorted(found, key=lambda a: (a["verified"], a["app"].lower()))
 
