@@ -235,3 +235,80 @@ def azure_costs(today=None) -> dict:
     data = costs.summarise(rows, subs, today)
     data["fetched_at"] = datetime.now(timezone.utc).replace(microsecond=0).isoformat()
     return data
+
+
+# ---------------------------------------------------------------- server checks sample
+
+class DemoDefender:
+    """Answers like Microsoft Defender's API would for a small company's servers. Used by /demo/servers and the
+    tests, so the sample goes through the same reading and rules as a real company's servers."""
+
+    def __init__(self, now: datetime | None = None):
+        now = now or datetime.now(timezone.utc)
+
+        def ago(days: float) -> str:
+            return (now - timedelta(days=days)).strftime("%Y-%m-%dT%H:%M:%SZ")
+
+        def machine(mid, name, platform, build, seen=0.1, health="Active", onboarded="Onboarded", cloud=None):
+            return {"id": mid, "computerDnsName": name, "osPlatform": platform, "osBuild": build,
+                    "version": "", "lastSeen": ago(seen), "healthStatus": health, "onboardingStatus": onboarded,
+                    "riskScore": "Medium", "lastIpAddress": "10.0.0.5",
+                    "vmMetadata": {"cloudProvider": cloud} if cloud else None}
+
+        self.machines = [
+            machine("d01", "DC01.acme.local", "WindowsServer2016", 14393),
+            machine("f01", "FS01.acme.local", "WindowsServer2019", 17763),
+            machine("e01", "EX01.acme.local", "WindowsServer2019", 17763),
+            machine("t01", "TALLY-SRV.acme.local", "WindowsServer2022", 20348),
+            machine("a01", "APP01", "WindowsServer2022", 20348, cloud="Azure"),
+            machine("b01", "BACKUP01.acme.local", "WindowsServer2019", 17763, seen=9, health="Inactive"),
+            machine("w01", "WEB01", "WindowsServer2019", None, seen=2, onboarded="CanBeOnboarded"),
+            machine("l01", "PRIYA-LAPTOP", "Windows11", 26100),  # not a server: left out
+        ]
+        av = {"d01": "0", "f01": "0", "e01": "1", "t01": "2", "a01": "0", "b01": "0"}
+        self.av = [{"machineId": k, "computerDnsName": k, "avMode": v,
+                    "avIsSignatureUpToDate": "False" if k == "b01" else "True"} for k, v in av.items()]
+        self.av.append({"machineId": "l01", "avMode": "0", "avIsSignatureUpToDate": "True"})
+
+        def soft(device, name, version, cve=None, severity=None, exploit="NoExploit", update=None):
+            return {"deviceId": device, "softwareVendor": "microsoft", "softwareName": name,
+                    "softwareVersion": version, "cveId": cve, "vulnerabilitySeverityLevel": severity,
+                    "exploitabilityLevel": exploit, "securityUpdateAvailable": True,
+                    "recommendedSecurityUpdate": update}
+
+        self.software = [
+            soft("f01", "windows_server_2019", "10.0.17763.6893", "CVE-2026-21311", "Critical", "ExploitIsPublic",
+                 "December 2026 Security Updates"),
+            soft("f01", "windows_server_2019", "10.0.17763.6893", "CVE-2026-21334", "Critical", "ExploitIsVerified",
+                 "December 2026 Security Updates"),
+            soft("f01", "windows_server_2019", "10.0.17763.6893", "CVE-2026-20977", "High", "ExploitIsInKit",
+                 "December 2026 Security Updates"),
+            soft("f01", "windows_server_2019", "10.0.17763.6893", "CVE-2026-20412", "Medium"),
+            soft("e01", "exchange_server", "15.2.1748.24"),
+            soft("e01", "exchange_server", "15.2.1748.24", "CVE-2025-53786", "High", update="Exchange Server SE"),
+            soft("a01", "windows_server_2022", "10.0.20348.3807"),
+            soft("t01", "windows_server_2022", "10.0.20348.3456", "CVE-2026-21109", "Critical",
+                 update="November 2026 Security Updates"),
+            soft("l01", "chrome", "131.0", "CVE-2026-1111", "Critical", "ExploitIsPublic"),
+        ]
+
+    def get(self, path: str, params: dict | None = None) -> dict:
+        return {"value": self.get_all(path, params, int((params or {}).get("$top") or 0) or None)}
+
+    def get_all(self, path: str, params: dict | None = None, limit: int | None = None) -> list[dict]:
+        return list(self.iter_all(path, params, limit))
+
+    def iter_all(self, path: str, params: dict | None = None, limit: int | None = None):
+        table = {"/api/machines": self.machines, "/api/deviceavinfo": self.av,
+                 "/api/machines/SoftwareVulnerabilitiesByMachine": self.software}[path]
+        yield from (table[:limit] if limit else table)
+
+
+def servers(now: datetime | None = None) -> dict:
+    """The sample company's servers, read through servers.fetch() like a real company's."""
+    from . import servers as srv
+
+    return srv.fetch(DemoDefender(now), now)
+
+
+SERVER_NOTES = {"e01": {"antivirus": "Sophos"}}  # the sample owner told us Sophos protects EX01

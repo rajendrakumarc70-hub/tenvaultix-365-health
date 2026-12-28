@@ -27,7 +27,7 @@ from starlette.responses import PlainTextResponse
 from markupsafe import Markup, escape
 
 from . import (ai, azure_costs, blueprint, demo, email_threats, fixes, investigate, licensing, payments, problems,
-               relations, safety, scheduler)
+               relations, safety, scheduler, servers)
 from .billing import add_billing
 from .auth import LoginError, MicrosoftAuth, consent_error_message, is_consent_admin
 from .checks import catalog, results_for_domain, run_checks
@@ -180,7 +180,8 @@ def create_app(settings: Settings | None = None, store: Store | None = None,
                arm_factory: Callable[[str], GraphClient] | None = None,
                app_roles: Callable[[str], list[str]] | None = None,
                assistant: "ai.Assistant | None" = None,
-               razorpay: "payments.Razorpay | None" = None) -> FastAPI:
+               razorpay: "payments.Razorpay | None" = None,
+               defender_factory: Callable[[str], GraphClient] | None = None) -> FastAPI:
     settings = settings or load_settings()
     store = store or Store(settings.database)
     resolver = resolver or SystemResolver()
@@ -210,12 +211,20 @@ def create_app(settings: Settings | None = None, store: Store | None = None,
     def collect_tenant(tenant_id: str) -> dict:
         return collect(graph_factory(tenant_id), resolver, tenant_id)
 
+    if defender_factory is None:
+        def defender_factory(tenant_id: str) -> GraphClient:  # Microsoft Defender, as the server-checks app
+            return servers.client_for(settings, tenant_id)
+
+    def refresh_servers(tenant_id: str) -> str:
+        return servers.refresh(store, tenant_id, defender_factory)
+
     @asynccontextmanager
     async def lifespan(_app: FastAPI):
         if settings.scheduler:
             scheduler.start(store, collect_tenant, paused=lambda: stopped() is not None,
                             workers=settings.scan_workers, keep_reports=settings.keep_reports_days,
-                            alerts=lambda tid: email_threats.fetch(graph_factory(tid)))
+                            alerts=lambda tid: email_threats.fetch(graph_factory(tid)),
+                            servers=refresh_servers if settings.servers_configured else None)
         yield
 
     app = FastAPI(title="Tenvaultix 365 Health Check", docs_url=None, redoc_url=None, openapi_url=None,
@@ -400,6 +409,13 @@ def create_app(settings: Settings | None = None, store: Store | None = None,
         return render(request, "report.html", **report_context(
             results, tenant_name=snap["tenant"]["name"], scanned_at=snap["collected_at"], meta=meta, is_demo=True))
 
+    @app.get("/demo/servers")
+    def demo_servers(request: Request):
+        view = servers.assess(demo.servers(), demo.SERVER_NOTES)
+        return render(request, "servers.html", tenant={"name": "Acme Diagnostics (sample)"}, role=None, demo=True,
+                      row={"enabled": 1, "state": "ok", "checked_at": view["checked_at"]}, view=view,
+                      configured=True, permissions=servers.PERMISSIONS, can_check=False)
+
     @app.get("/demo/azure")
     def demo_azure(request: Request):
         costs = demo.azure_costs()
@@ -408,7 +424,7 @@ def create_app(settings: Settings | None = None, store: Store | None = None,
 
     @app.get("/privacy")
     def privacy(request: Request):
-        return render(request, "privacy.html", permissions=GRAPH_PERMISSIONS)
+        return render(request, "privacy.html", permissions=GRAPH_PERMISSIONS, server_permissions=servers.PERMISSIONS)
 
     @app.get("/setup")
     def setup(request: Request):
@@ -418,6 +434,7 @@ def create_app(settings: Settings | None = None, store: Store | None = None,
             return render(request, "setup_locked.html", console=console_check(user), your_ip=client_ip(request))
         recent = problems.grouped(store.list_problems(limit=50, server_only=True))
         return render(request, "setup.html", permissions=GRAPH_PERMISSIONS, fix_permissions=fixes.FIX_PERMISSIONS,
+                      server_permissions=servers.PERMISSIONS,
                       recent_problems=recent[:6], console=console_check(user), your_ip=client_ip(request),
                       scheduler_last=scheduler.last_run(store), database=store.engine)
 
@@ -679,7 +696,9 @@ def create_app(settings: Settings | None = None, store: Store | None = None,
                       billing_on=razorpay is not None, renewing=tenant["id"] in store.renewing_tenants(),
                       threats=email_threats.view(store.list_email_alerts(tenant["id"])),
                       threats_blocked="email_alerts" in ((latest or {}).get("meta") or {}).get("no_permission", []),
-                      connections=((latest or {}).get("meta") or {}).get("relations"))
+                      connections=((latest or {}).get("meta") or {}).get("relations"),
+                      servers_card=servers.summary(store.servers_state(tenant["id"]), store.server_notes(tenant["id"])),
+                      servers_offered=settings.servers_configured)
 
     @app.get("/app/threats")
     def threats_page(request: Request):
@@ -693,6 +712,171 @@ def create_app(settings: Settings | None = None, store: Store | None = None,
                       threats=email_threats.view(store.list_email_alerts(tenant["id"])),
                       threats_blocked="email_alerts" in ((latest or {}).get("meta") or {}).get("no_permission", []),
                       can_investigate=role == "owner" and can_scan(tenant))
+
+    # ------------------------------------------------------------ server checks (optional, read through Defender)
+
+    def servers_page_context(tenant: dict, role: str) -> dict:
+        row = store.servers_state(tenant["id"])
+        view = servers.assess(row["data"], store.server_notes(tenant["id"])) if row and row.get("data") else None
+        recent = bool(row and row.get("tried_at")) and \
+            utcnow() - datetime.fromisoformat(row["tried_at"]) < servers.CHECK_AGAIN_AFTER
+        return {"tenant": tenant, "role": role, "row": row, "view": view, "demo": False,
+                "configured": settings.servers_configured, "permissions": servers.PERMISSIONS,
+                "can_check": bool(row and row.get("enabled")) and can_scan(tenant) and not recent}
+
+    @app.get("/app/servers")
+    def servers_page(request: Request):
+        user, tenant, role = membership(request)
+        if not user:
+            return RedirectResponse("/login?next=/app/servers", status_code=303)
+        if not (tenant and role):
+            return RedirectResponse("/app", status_code=303)
+        return render(request, "servers.html", **servers_page_context(tenant, role))
+
+    def servers_owner(request: Request, csrf: str):
+        """(user, tenant) when the signed-in person owns the company report and the form is genuine."""
+        user, tenant, role = membership(request)
+        if not (tenant and role) or not csrf_ok(request, csrf):
+            return None, None
+        if role != "owner":
+            flash(request, "Only the person who connected your company can change server checks.", "warn")
+            return None, None
+        return user, tenant
+
+    def servers_consent(request: Request, tenant: dict):
+        """Off to Microsoft's approval page. Until the admin approves, the page says it's waiting for approval."""
+        store.servers_failed(tenant["id"], *servers.classify(AuthError("approval needed")))
+        state = secrets.token_urlsafe(24)
+        request.session["servers_state"] = state
+        return RedirectResponse(servers.consent_url(settings, tenant["id"], state), status_code=303)
+
+    def read_servers_soon(tenant_id: str, wait: float = 0) -> None:
+        """Background read after turning on or approving. Microsoft can take a minute to apply an approval, so a
+        refusal right after one is tried again a few times."""
+        for attempt in range(3):
+            if wait or attempt:
+                sleep(wait or 20)
+            forget_tokens(tenant_id)
+            if refresh_servers(tenant_id) not in ("consent", "permission"):
+                return
+
+    @app.post("/app/servers/on")
+    def servers_on(request: Request, background: BackgroundTasks, csrf: str = Form("")):
+        user, tenant = servers_owner(request, csrf)
+        if not tenant:
+            return RedirectResponse("/app/servers", status_code=303)
+        if not settings.servers_configured:
+            flash(request, "Server checks aren't available on this Tenvaultix server yet.", "warn")
+        elif stopped():
+            flash(request, "Server checks are paused for maintenance. Please try again later.", "warn")
+        elif not can_scan(tenant):
+            flash(request, "Server checks need an active trial or licence. Contact Tenvaultix to keep going.", "warn")
+        else:
+            store.servers_turn_on(tenant["id"], user["email"])
+            store.add_audit(user["email"], "servers.on", tenant["id"], client_ip(request))
+            try:  # approved before (turned off and on again)? Then no new approval is needed.
+                defender_factory(tenant["id"]).get("/api/machines", {"$top": "1"})
+            except GraphError as exc:
+                if exc.status != 404:  # 404: approved, but no devices yet
+                    return servers_consent(request, tenant)
+            except AuthError:
+                return servers_consent(request, tenant)
+            background.add_task(read_servers_soon, tenant["id"])
+            flash(request, "Server checks are on. We're reading your servers from Microsoft Defender now.", "good")
+        return RedirectResponse("/app/servers", status_code=303)
+
+    @app.post("/app/servers/approve")
+    def servers_approve(request: Request, csrf: str = Form("")):
+        user, tenant = servers_owner(request, csrf)
+        row = store.servers_state(tenant["id"]) if tenant else None
+        if not (row and row.get("enabled")) or not settings.servers_configured or stopped():
+            return RedirectResponse("/app/servers", status_code=303)
+        return servers_consent(request, tenant)
+
+    @app.get("/app/servers/callback")
+    def servers_callback(request: Request, background: BackgroundTasks, state: str = "", tenant: str = "",
+                         error: str = "", error_description: str = ""):
+        user, company, role = membership(request)
+        expected = request.session.pop("servers_state", None)
+        if not user:
+            return message(request, "Please sign in again", "Your session ended during the approval.",
+                           actions=[("Sign in", "/login?next=/app/servers")])
+        if not expected or not secrets.compare_digest(state, expected) or not company or role != "owner":
+            return message(request, "That approval link has expired", "Please turn server checks on again.",
+                           actions=[("Server checks", "/app/servers")], kind="error")
+        if error:
+            text = f"{error} {error_description}"
+            if "AADSTS650052" in text or "AADSTS500011" in text:
+                store.servers_failed(company["id"], *servers.classify(AuthError(text)))
+                return message(request, "Microsoft Defender isn't set up yet",
+                               "Microsoft says your company doesn't have Microsoft Defender for Endpoint or Defender "
+                               "for Business yet, so there are no servers to read. Once your servers are added to "
+                               "Defender, turn server checks on again.",
+                               actions=[("Server checks", "/app/servers")], kind="error")
+            record("servers", problems.code_for(error_description, error[:40]), error_description or error,
+                   company["id"])
+            return message(request, "Server checks weren't approved", consent_error_message(error, error_description),
+                           actions=[("Try again", "/app/servers"), ("Back to dashboard", "/app")], kind="error")
+        if tenant.lower() != company["id"].lower():
+            return message(request, "Different organization",
+                           "The approval was given for a different Microsoft 365 organization. Sign in with an "
+                           "account from your own company and try again.",
+                           actions=[("Server checks", "/app/servers")], kind="error")
+        if stopped():
+            return paused_message(request, "Server checks")
+        store.add_audit(user["email"], "servers.approved", company["id"], client_ip(request))
+        forget_tokens(company["id"])
+        background.add_task(read_servers_soon, company["id"], 5)
+        flash(request, "Approved. We're reading your servers from Microsoft Defender; this page fills in within a "
+                       "minute or two.", "good")
+        return RedirectResponse("/app/servers", status_code=303)
+
+    @app.post("/app/servers/check")
+    def servers_check(request: Request, background: BackgroundTasks, csrf: str = Form("")):
+        user, tenant, role = membership(request)
+        if not (tenant and role) or not csrf_ok(request, csrf):
+            return RedirectResponse("/app/servers", status_code=303)
+        ctx = servers_page_context(tenant, role)
+        if stopped():
+            flash(request, "Server checks are paused for maintenance. Please try again later.", "warn")
+        elif not (ctx["row"] and ctx["row"].get("enabled")):
+            pass
+        elif not ctx["can_check"]:
+            flash(request, "We checked a few minutes ago. Microsoft Defender updates most server details a few "
+                           "times a day.", "info")
+        else:
+            background.add_task(refresh_servers, tenant["id"])
+            flash(request, "Checking your servers now. Refresh this page in a minute.", "good")
+        return RedirectResponse("/app/servers", status_code=303)
+
+    @app.post("/app/servers/off")
+    def servers_off(request: Request, csrf: str = Form("")):
+        user, tenant = servers_owner(request, csrf)
+        if tenant:
+            store.servers_turn_off(tenant["id"])
+            forget_tokens(tenant["id"])
+            store.add_audit(user["email"], "servers.off", tenant["id"], client_ip(request))
+            flash(request, "Server checks are off, and we've deleted the server details we had. To withdraw "
+                           "Microsoft's permission too, remove \"Tenvaultix Server Checks\" in Microsoft Entra admin "
+                           "center > Enterprise applications.", "good")
+        return RedirectResponse("/app/servers", status_code=303)
+
+    @app.post("/app/servers/antivirus")
+    def servers_antivirus(request: Request, csrf: str = Form(""), server: str = Form(""),
+                          antivirus: str = Form("")):
+        user, tenant = servers_owner(request, csrf)
+        row = store.servers_state(tenant["id"]) if tenant else None
+        known = {s["id"]: s["name"] for s in ((row or {}).get("data") or {}).get("servers") or []}
+        name = servers.clean_antivirus(antivirus)
+        if not tenant or server not in known:
+            return RedirectResponse("/app/servers", status_code=303)
+        if name is None:
+            flash(request, "Type the antivirus product's name, for example Sophos or ESET.", "warn")
+        else:
+            store.set_server_note(tenant["id"], server, name, user["email"])
+            flash(request, f"Noted: {name} protects {known[server]}." if name else
+                  f"Removed the antivirus note for {known[server]}.", "good")
+        return RedirectResponse("/app/servers#all-servers", status_code=303)
 
     # ------------------------------------------------------------ connections and account investigations
 

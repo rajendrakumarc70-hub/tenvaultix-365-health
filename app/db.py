@@ -270,6 +270,25 @@ CREATE TABLE IF NOT EXISTS funnel_events (    -- anonymous counts for the founde
     at TEXT NOT NULL
 );
 CREATE INDEX IF NOT EXISTS funnel_events_by_kind ON funnel_events(kind, at);
+CREATE TABLE IF NOT EXISTS servers (          -- server checks: on or off, and the latest facts from Microsoft Defender
+    tenant_id TEXT PRIMARY KEY REFERENCES tenants(id) ON DELETE CASCADE,
+    enabled INTEGER NOT NULL DEFAULT 0,
+    enabled_at TEXT,
+    enabled_by TEXT,
+    state TEXT NOT NULL DEFAULT 'waiting',     -- waiting | ok | consent | permission | no-defender | error
+    detail TEXT,                               -- the plain explanation when Microsoft refused
+    checked_at TEXT,                           -- last successful read
+    tried_at TEXT,                             -- last attempt, successful or not
+    data TEXT                                  -- what we keep (JSON): see servers.py; deleted when turned off
+);
+CREATE TABLE IF NOT EXISTS server_notes (     -- what an owner told us about a server, e.g. that Sophos protects it
+    tenant_id TEXT NOT NULL REFERENCES tenants(id) ON DELETE CASCADE,
+    server_id TEXT NOT NULL,                   -- Microsoft Defender's device id
+    antivirus TEXT NOT NULL,
+    by_email TEXT,
+    set_at TEXT NOT NULL,
+    PRIMARY KEY (tenant_id, server_id)
+);
 CREATE TABLE IF NOT EXISTS webhook_events (   -- Razorpay notifications already handled, so a repeat does nothing
     id TEXT PRIMARY KEY,
     event TEXT NOT NULL,
@@ -294,7 +313,7 @@ SESSION_TOUCH = timedelta(minutes=5)  # how often a session's "last seen" time i
 # Full backups and copies between databases: parents before children. Sessions and leases are never copied.
 TABLES = ("plans", "options", "accounts", "licence_events", "licences", "tenants", "members", "scans", "fixes",
           "problems", "audit", "azure_costs", "ai_settings", "ai_notes", "ai_messages", "billing_profiles", "rzp_plans",
-          "subscriptions", "invoices", "email_alerts", "investigations", "funnel_events")
+          "subscriptions", "invoices", "email_alerts", "investigations", "funnel_events", "servers", "server_notes")
 SERIAL_TABLES = ("scans", "fixes", "problems", "licence_events", "audit", "licences", "ai_notes", "ai_messages",
                  "invoices", "investigations", "funnel_events")
 KEEP_INVESTIGATIONS = (90, 50)  # days, and at most this many per company
@@ -838,6 +857,72 @@ class Store:
         with self._conn() as db:
             rows = db.all("SELECT * FROM email_alerts WHERE tenant_id = ? ORDER BY created DESC", (tenant_id,))
         return [{**r, "data": json.loads(r["data"])} for r in rows]
+
+    # ---------------------------------------------------------------- server checks
+
+    def servers_state(self, tenant_id: str) -> dict | None:
+        """Whether server checks are on for the company, how the last read went, and the facts (parsed)."""
+        with self._conn() as db:
+            row = db.one("SELECT * FROM servers WHERE tenant_id = ?", (tenant_id,))
+        if row:
+            row["data"] = json.loads(row["data"]) if row.get("data") else None
+        return row
+
+    def servers_turn_on(self, tenant_id: str, by: str) -> None:
+        now = _iso(utcnow())
+        with self._conn() as db:
+            db.execute("INSERT INTO servers (tenant_id, enabled, enabled_at, enabled_by, state) "
+                       "VALUES (?, 1, ?, ?, 'waiting') ON CONFLICT (tenant_id) DO UPDATE SET enabled = 1, "
+                       "enabled_at = excluded.enabled_at, enabled_by = excluded.enabled_by",
+                       (tenant_id, now, by))
+
+    def servers_turn_off(self, tenant_id: str) -> None:
+        """Off means gone: the facts and everything the owner told us about their servers are deleted."""
+        with self._conn() as db:
+            db.execute("DELETE FROM server_notes WHERE tenant_id = ?", (tenant_id,))
+            db.execute("DELETE FROM servers WHERE tenant_id = ?", (tenant_id,))
+
+    def servers_tried(self, tenant_id: str) -> None:
+        with self._conn() as db:
+            db.execute("UPDATE servers SET tried_at = ? WHERE tenant_id = ? AND enabled = 1",
+                       (_iso(utcnow()), tenant_id))
+
+    def save_servers(self, tenant_id: str, data: dict) -> None:
+        """Keep a fresh read. Does nothing if server checks were turned off while Defender was being read."""
+        now = _iso(utcnow())
+        with self._conn() as db:
+            db.execute("UPDATE servers SET state = 'ok', detail = NULL, checked_at = ?, tried_at = ?, data = ? "
+                       "WHERE tenant_id = ? AND enabled = 1",
+                       (now, now, json.dumps(data, ensure_ascii=False), tenant_id))
+
+    def servers_failed(self, tenant_id: str, state: str, detail: str) -> None:
+        """A read failed: say why. The last good facts are kept, so the page still shows them."""
+        with self._conn() as db:
+            db.execute("UPDATE servers SET state = ?, detail = ?, tried_at = ? WHERE tenant_id = ? AND enabled = 1",
+                       (state, detail[:500], _iso(utcnow()), tenant_id))
+
+    def servers_due(self, every: timedelta) -> list[str]:
+        """Companies with server checks on whose last read is older than `every` (or that were never read)."""
+        with self._conn() as db:
+            rows = db.all("SELECT tenant_id FROM servers WHERE enabled = 1 AND (tried_at IS NULL OR tried_at < ?) "
+                          "ORDER BY tried_at", (_iso(utcnow() - every),))
+        return [r["tenant_id"] for r in rows]
+
+    def server_notes(self, tenant_id: str) -> dict[str, dict]:
+        with self._conn() as db:
+            rows = db.all("SELECT * FROM server_notes WHERE tenant_id = ?", (tenant_id,))
+        return {r["server_id"]: r for r in rows}
+
+    def set_server_note(self, tenant_id: str, server_id: str, antivirus: str, by: str) -> None:
+        """Record which other antivirus protects a server; an empty name removes the note."""
+        with self._conn() as db:
+            if not antivirus:
+                db.execute("DELETE FROM server_notes WHERE tenant_id = ? AND server_id = ?", (tenant_id, server_id))
+                return
+            db.execute("INSERT INTO server_notes (tenant_id, server_id, antivirus, by_email, set_at) "
+                       "VALUES (?, ?, ?, ?, ?) ON CONFLICT (tenant_id, server_id) DO UPDATE SET "
+                       "antivirus = excluded.antivirus, by_email = excluded.by_email, set_at = excluded.set_at",
+                       (tenant_id, server_id, antivirus, by, _iso(utcnow())))
 
     # ---------------------------------------------------------------- account investigations
 

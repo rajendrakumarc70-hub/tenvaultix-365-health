@@ -25,10 +25,13 @@ def test_token_roles_reads_the_permissions_in_a_token():
 
 
 def test_forget_tokens_drops_the_cached_app():
-    graph._apps["t-1"] = object()
+    graph._apps[("main-app", "t-1")] = object()
+    graph._apps[("servers-app", "t-1")] = object()  # the server-checks app's tokens go too
+    graph._apps[("main-app", "t-2")] = other = object()
     graph.forget_tokens("t-1")
     graph.forget_tokens("t-never-seen")
-    assert "t-1" not in graph._apps
+    assert not [k for k in graph._apps if k[1] == "t-1"]
+    assert graph._apps.pop(("main-app", "t-2")) is other
 
 
 def retry_world(tmp_path, roles=None, roles_error=None):

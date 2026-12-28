@@ -126,6 +126,26 @@
     </div>
   </section>
 
+  <section class="report-section" id="servers">
+    <h2>Servers <span class="count">Windows and Linux servers, read-only through Microsoft Defender</span></h2>
+    <div class="card cost-summary">
+      {% if servers_card and servers_card.servers is defined %}
+      <div><b class="cost-big">{{ servers_card.servers }} server{{ 's' if servers_card.servers != 1 }}</b><span class="muted"> · {% if servers_card.urgent %}{{ servers_card.urgent }} need{{ 's' if servers_card.urgent == 1 }} attention today{% elif servers_card.checks %}{{ servers_card.checks }} thing{{ 's' if servers_card.checks != 1 }} to check{% else %}nothing serious{% endif %}</span>
+        {% if servers_card.top and servers_card.top.level == 'urgent' %}<p class="small srv-card-top"><span class="chip tone-bad">Urgent</span> {{ servers_card.top.title }}</p>{% endif %}</div>
+      <a class="btn btn-primary btn-sm" href="/app/servers">See servers</a>
+      {% elif servers_card %}
+      <p>Server checks are on. {% if servers_card.state in ('consent', 'permission') %}Microsoft is waiting for an admin's approval.{% elif servers_card.state == 'no-defender' %}Microsoft Defender isn't protecting any servers yet.{% else %}Your servers appear here once we've read them from Microsoft Defender.{% endif %}</p>
+      <a class="btn btn-primary btn-sm" href="/app/servers">See servers</a>
+      {% elif servers_offered %}
+      <p>New, optional: see which of your servers miss critical updates, run Windows or Exchange versions without security fixes, or have antivirus off. Read-only, through Microsoft Defender.</p>
+      <a class="btn btn-primary btn-sm" href="/app/servers">{{ 'Turn on server checks' if role == 'owner' else 'About server checks' }}</a>
+      {% else %}
+      <p>Coming soon: see which of your servers miss critical updates, run Windows or Exchange versions without security fixes, or have antivirus off.</p>
+      <a class="btn btn-ghost btn-sm" href="/demo/servers">See a sample</a>
+      {% endif %}
+    </div>
+  </section>
+
   <section class="report-section" id="azure">
     <h2>Azure spend <span class="count">read-only, from Azure Cost Management</span></h2>
     <div class="card cost-summary">

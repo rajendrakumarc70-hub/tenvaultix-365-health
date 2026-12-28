@@ -22,6 +22,14 @@
 
   <p><strong>Azure spend (optional).</strong> If your company gives our app the <em>Cost Management Reader</em> role on its Azure subscriptions, we read this month's costs per day, service and subscription. That role can only read costs and budgets; it can't see or change your servers, data or settings. You can remove it at any time in the Azure portal (Access control).</p>
 
+  <p><strong>Server checks (optional).</strong> Off until the person who connected your company turns them on. A Global Administrator then approves a separate app, <em>Tenvaultix Server Checks</em>, with only these read-only Microsoft Defender permissions:</p>
+  <div class="card table-wrap">
+    <table class="table">
+      <tbody>{% for name, why in server_permissions %}<tr><td class="perm-name">{{ name }}</td><td>{{ why }}</td></tr>{% endfor %}</tbody>
+    </table>
+  </div>
+  <p>We read Microsoft Defender's copy of your servers about once a day. We never sign in to a server, install anything on it or send it anything. For each server we keep its name, Windows version, whether it runs in a cloud, its protection status, counts of serious security holes and the updates that fix them, and the Exchange version if Exchange is installed, plus any antivirus name you tell us. We don't keep IP addresses, user names or the raw list of vulnerabilities. Turning server checks off deletes all of it straight away; to withdraw Microsoft's permission as well, remove <em>Tenvaultix Server Checks</em> in Microsoft Entra admin center &gt; Enterprise applications.</p>
+
   <h2>What we store</h2>
   <ul>
     <li><strong>Your report findings:</strong> the result of each check, including the names and email addresses of accounts a finding is about (for example, "these 3 people have no MFA"). That's what makes the report useful.</li>

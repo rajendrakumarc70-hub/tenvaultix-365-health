@@ -24,7 +24,8 @@ log = logging.getLogger(__name__)
 
 GRAPH_ROOT = "https://graph.microsoft.com/v1.0"
 RETRY_STATUSES = {429, 500, 502, 503, 504}
-# The only places a token is ever sent. A "next page" link pointing anywhere else is refused.
+# The only places a token is ever sent. A "next page" link pointing anywhere else is refused. Microsoft Defender's
+# client passes its own list (servers.DEFENDER_HOSTS), so a Defender token only goes to Defender.
 TOKEN_HOSTS = {"graph.microsoft.com", "management.azure.com"}
 
 
@@ -49,23 +50,26 @@ class AuthError(Exception):
     """Microsoft refused to issue a token (consent missing or revoked, wrong credentials)."""
 
 
-_apps: dict[str, msal.ConfidentialClientApplication] = {}
+_apps: dict[tuple[str, str], msal.ConfidentialClientApplication] = {}  # (app id, tenant id) -> MSAL app
 _apps_lock = threading.Lock()
 
 
-def app_token_provider(settings: Settings, tenant_id: str, scope: str = GRAPH_SCOPE) -> Callable[[], str]:
+def app_token_provider(settings: Settings, tenant_id: str, scope: str = GRAPH_SCOPE, *, client_id: str = "",
+                       credential=None) -> Callable[[], str]:
     """Return a function that gives a valid app-only token for the tenant (MSAL caches and renews it).
 
-    `scope` is Microsoft Graph by default; Azure costs pass the Azure Resource Manager scope."""
+    `scope` is Microsoft Graph by default; Azure costs pass the Azure Resource Manager scope. Server checks pass
+    their own app (`client_id`, `credential`), which holds only the Microsoft Defender permissions."""
+    client_id = client_id or settings.client_id
     with _apps_lock:
-        app = _apps.get(tenant_id)
+        app = _apps.get((client_id, tenant_id))
         if app is None:
             app = msal.ConfidentialClientApplication(
-                settings.client_id,
+                client_id,
                 authority=f"{LOGIN_HOST}/{tenant_id}",
-                client_credential=settings.client_credential(),
+                client_credential=credential if credential is not None else settings.client_credential(),
             )
-            _apps[tenant_id] = app
+            _apps[(client_id, tenant_id)] = app
 
     def get_token() -> str:
         result = app.acquire_token_for_client(scopes=[scope])
@@ -82,7 +86,8 @@ def forget_tokens(tenant_id: str) -> None:
     MSAL keeps an app-only token for about an hour. A token issued in the seconds before an admin's approval has
     fully applied carries no permissions, and reusing it would keep failing until it expires."""
     with _apps_lock:
-        _apps.pop(tenant_id, None)
+        for key in [k for k in _apps if k[1] == tenant_id]:
+            _apps.pop(key, None)
 
 
 def token_roles(token: str) -> list[str]:
@@ -97,8 +102,10 @@ def token_roles(token: str) -> list[str]:
 
 class GraphClient:
     def __init__(self, token_provider: Callable[[], str], *, max_retries: int = 4,
-                 sleep: Callable[[float], None] = time.sleep, timeout: float = 30, root: str = GRAPH_ROOT):
-        self._root = root  # Microsoft Graph, or Azure Resource Manager for costs
+                 sleep: Callable[[float], None] = time.sleep, timeout: float = 30, root: str = GRAPH_ROOT,
+                 hosts=None):
+        self._root = root  # Microsoft Graph, Azure Resource Manager for costs, or Microsoft Defender for servers
+        self._hosts = hosts or TOKEN_HOSTS
         self._token = token_provider
         self._max_retries = max_retries
         self._sleep = sleep
@@ -114,7 +121,7 @@ class GraphClient:
                  body: dict | None = None) -> requests.Response:
         if not url.startswith("https://"):
             url = self._root + url
-        elif urlsplit(url).hostname not in TOKEN_HOSTS:
+        elif urlsplit(url).hostname not in self._hosts:
             raise GraphError(502, "unexpectedHost", f"Refused to send the app's token to {urlsplit(url).hostname}.")
         for attempt in range(self._max_retries + 1):
             resp = self._session().request(

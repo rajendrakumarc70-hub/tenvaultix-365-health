@@ -6,7 +6,8 @@ skipping companies whose licence has ended or is suspended, and waiting 6 hours 
 Several companies are scanned at the same time (TVX_SCAN_WORKERS, default 4); Microsoft limits each company
 separately, so they don't slow each other down. A lease in the database makes sure only one process does this,
 even when the app runs several workers or servers. Once a day it also deletes reports older than
-TVX_KEEP_REPORTS_DAYS (each company's latest report is always kept).
+TVX_KEEP_REPORTS_DAYS (each company's latest report is always kept). Companies that turned server checks on have
+their servers read from Microsoft Defender about once a day.
 
 `python -m app.cli scan-due` does the same job from cron, for hosts that prefer that.
 """
@@ -38,7 +39,8 @@ INSTANCE = uuid.uuid4().hex[:12]
 
 def tick(store: Store, collect: Callable[[str], dict], owner: str = INSTANCE,
          paused: Callable[[], bool] = lambda: False, workers: int = 1, keep_reports: int = 0,
-         alerts: Callable[[str], list[dict]] | None = None) -> int | None:
+         alerts: Callable[[str], list[dict]] | None = None,
+         servers: Callable[[str], str] | None = None) -> int | None:
     """Scan every company that's due, `workers` at a time. Returns how many scans ran, or None if the emergency stop
     is on or another process holds the lease. `keep_reports` (days, 0 = forever) prunes old reports once a day."""
     if paused() or not store.take_lease(LEASE_KEY, owner, LEASE_FOR):
@@ -75,7 +77,29 @@ def tick(store: Store, collect: Callable[[str], dict], owner: str = INSTANCE,
         prune(store, keep_reports)
     if alerts:
         watch(store, alerts, paused)
+    if servers:
+        servers_watch(store, servers, paused)
     return ran
+
+
+def servers_watch(store: Store, refresh: Callable[[str], str], paused: Callable[[], bool] = lambda: False,
+                  every: timedelta = timedelta(hours=20)) -> int:
+    """Read the servers of each company that turned server checks on and wasn't read in the last `every`.
+    Companies whose trial or licence has ended keep their last results but aren't read again. Returns how many
+    were read."""
+    read = 0
+    for tenant_id in store.servers_due(every):
+        if paused():
+            break
+        tenant = store.get_tenant(tenant_id)
+        if not tenant or not can_scan(tenant):
+            continue
+        try:
+            refresh(tenant_id)  # stores its own result, success or not
+            read += 1
+        except Exception:
+            log.exception("Couldn't read servers for %s", tenant_id)
+    return read
 
 
 def watch(store: Store, alerts: Callable[[str], list[dict]], paused: Callable[[], bool] = lambda: False) -> int | None:
@@ -125,12 +149,14 @@ def last_run(store: Store) -> dict | None:
 
 def start(store: Store, collect: Callable[[str], dict], every: int = CHECK_EVERY,
           first_wait: int = 30, paused: Callable[[], bool] = lambda: False, workers: int = 4,
-          keep_reports: int = 0, alerts: Callable[[str], list[dict]] | None = None) -> threading.Thread:
+          keep_reports: int = 0, alerts: Callable[[str], list[dict]] | None = None,
+          servers: Callable[[str], str] | None = None) -> threading.Thread:
     def loop() -> None:
         time.sleep(first_wait)  # let the app finish starting
         while True:
             try:
-                tick(store, collect, paused=paused, workers=workers, keep_reports=keep_reports, alerts=alerts)
+                tick(store, collect, paused=paused, workers=workers, keep_reports=keep_reports, alerts=alerts,
+                     servers=servers)
             except Exception:
                 log.exception("Scheduler check failed")
             time.sleep(every)

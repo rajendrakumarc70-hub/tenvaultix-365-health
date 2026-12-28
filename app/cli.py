@@ -146,6 +146,11 @@ def main(argv: list[str] | None = None) -> int:
         if scan_due(store, tenant, times.get(tenant["id"], {})):
             scan = store.get_scan(run_scan(store, tenant["id"], collect_tenant))
             failures += scan["status"] != "done"
+    if settings.servers_configured:  # companies that turned server checks on: about once a day
+        from . import servers
+        from .scheduler import servers_watch
+        servers_watch(store, lambda tid: servers.refresh(store, tid, lambda t: servers.client_for(settings, t)),
+                      lambda: stop_state(settings, store) is not None)
     return 1 if failures else 0
 
 

@@ -897,3 +897,33 @@ details.cancel p { margin: 10px 0; }
 .score-stats .stat small em { font-style: normal; font-weight: 650; }
 .score-stats .stat small em.up { color: #0b7a4f; }
 .score-notes { margin: 0; padding-inline-start: 34px; display: grid; gap: 6px; color: var(--ink-2); }
+
+/* ---------------------------------------------------------------- server checks */
+.srv-switch-box { display: inline-flex; align-items: center; gap: 10px; padding: 8px 16px 8px 8px; border-radius: 999px; background: #0f2147; border: 1px solid #2c4372; color: #fff; font-size: .92rem; }
+.srv-switch { position: relative; width: 44px; height: 26px; border-radius: 99px; background: #4a5876; flex: none; }
+.srv-switch i { position: absolute; top: 3px; left: 3px; width: 20px; height: 20px; border-radius: 50%; background: #fff; }
+.srv-switch.on { background: var(--good); }
+.srv-switch.on i { left: 21px; }
+.srv-off h2 { margin-top: 0; }
+.srv-off h3 { margin: 18px 0 8px; font-size: 1rem; }
+.srv-steps { margin: 12px 0 4px; padding-inline-start: 22px; display: grid; gap: 8px; color: var(--ink-2); }
+.srv-state { border-left: 5px solid var(--info); }
+.srv-state.srv-consent, .srv-state.srv-permission, .srv-state.srv-waiting { border-left-color: var(--warn); }
+.srv-state.srv-no-defender, .srv-state.srv-error { border-left-color: var(--bad); }
+.srv-state p { margin: 0 0 8px; }
+.srv-action { color: var(--ink-2); }
+.srv-table td { vertical-align: top; }
+.srv-table tr.w-urgent td:first-child { box-shadow: inset 4px 0 0 var(--bad); }
+.srv-table tr.w-check td:first-child { box-shadow: inset 4px 0 0 var(--warn); }
+.srv-av { margin-top: 6px; font-size: .85rem; }
+.srv-av summary { cursor: pointer; color: var(--blue); }
+.srv-av-form { display: grid; gap: 6px; margin-top: 8px; min-width: 200px; }
+.srv-av-form input { padding: 6px 8px; border: 1px solid var(--line); border-radius: 8px; font: inherit; }
+.srv-blind { margin: 0; padding-inline-start: 20px; display: grid; gap: 10px; color: var(--ink-2); }
+.srv-blind strong { color: var(--ink); }
+.srv-manage .btn-row { align-items: flex-start; }
+.srv-off-confirm summary { list-style: none; display: inline-flex; }
+.srv-off-confirm summary::-webkit-details-marker { display: none; }
+.srv-off-confirm[open] form { margin-top: 10px; max-width: 460px; }
+.srv-card-top { margin: 6px 0 0; }
+@media (max-width: 760px) { .srv-switch-box { margin-top: 6px; } }

@@ -1,0 +1,220 @@
+{% extends "base.html" %}
+{% block title %}Servers · {{ tenant.name or 'Your company' }} · Tenvaultix{% endblock %}
+{% block head %}<meta name="robots" content="noindex">{% endblock %}
+{% block banner %}
+{% if demo %}
+<div class="demo-banner">
+  <div class="wrap">
+    <span><strong>Sample servers.</strong> Acme Diagnostics is a made-up company. Connect your own and turn on server checks to see yours.</span>
+    <a class="btn btn-primary btn-sm" href="/connect">Check my tenant, free</a>
+  </div>
+</div>
+{% endif %}
+{% endblock %}
+{% block content %}
+{%- set on = row and row.enabled -%}
+{%- set LEVEL = {'urgent': ('bad', 'Urgent'), 'check': ('warn', 'Check this')} -%}
+{%- set owner = role == 'owner' -%}
+<section class="page-head on-dark">
+  <div class="wrap">
+    <div class="head-row">
+      <div>
+        <span class="eyebrow">Server checks{% if demo %} · sample{% endif %}</span>
+        <h1>Servers</h1>
+        <p class="sub">Windows and Linux servers in your office, in Azure and at your hosting company, read from Microsoft Defender. Read-only: Tenvaultix never signs in to a server or installs anything on it.</p>
+      </div>
+      <div class="srv-switch-box">
+        <span class="srv-switch{{ ' on' if on }}" role="img" aria-label="Server checks are {{ 'on' if on else 'off' }}"><i></i></span>
+        <span>Server checks: <b>{{ 'On' if on else 'Off' }}</b></span>
+      </div>
+    </div>
+    {% if view %}{% set k = view.kpis %}
+    <div class="kpis cost-kpis">
+      <div class="kpi"><b>{{ k.servers }}</b><span>servers Defender protects{% if k.not_protected %}, plus {{ k.not_protected }} seen but not protected{% endif %}</span></div>
+      <div class="kpi{{ ' urgent' if k.urgent }}"><b>{{ k.urgent }}</b><span>need attention today</span></div>
+      <div class="kpi"><b>{{ k.checks }}</b><span>to check this week</span></div>
+      <div class="kpi"><b>{{ k.protected }} / {{ k.servers }}</b><span>with antivirus protection</span></div>
+    </div>
+    {% endif %}
+  </div>
+</section>
+
+<div class="wrap">
+  {% if not demo %}<p class="back-link"><a href="/app">← Back to the dashboard</a></p>{% endif %}
+
+  {% if not on %}
+  {# ------------------------------------------------------------ off #}
+  <section class="report-section">
+    <div class="card srv-off">
+      <h2>Check your servers too</h2>
+      <p>Ransomware often starts on a Windows server in the office, not in Microsoft 365. Turn on server checks and we'll show, in plain words, which servers are missing critical updates, run a Windows or Exchange version that no longer gets security fixes, or have antivirus switched off.</p>
+      <ol class="srv-steps">
+        <li><strong>You turn it on.</strong> A Global Administrator approves one more Tenvaultix app, <em>Tenvaultix Server Checks</em>, on Microsoft's own page. It can only read.</li>
+        <li><strong>Your servers report to Microsoft.</strong> Through Microsoft Defender (Defender for Business, Defender for Endpoint or Defender for Servers, which Azure Arc can add). VMware, Hyper-V, physical, Azure or hosted: all the same.</li>
+        <li><strong>We read Microsoft's copy once a day</strong> and turn it into the most serious problems first, with what to do.</li>
+      </ol>
+      <h3>What the app can read</h3>
+      <div class="table-wrap">
+        <table class="table">
+          <thead><tr><th>Permission (Microsoft Defender, read-only)</th><th>Why we need it</th></tr></thead>
+          <tbody>{% for name, why in permissions %}<tr><td class="perm-name">{{ name }}</td><td>{{ why }}</td></tr>{% endfor %}</tbody>
+        </table>
+      </div>
+      <p class="muted small">We keep each server's name, Windows version, protection status and counts of security holes, not IP addresses or user names. Turn it off at any time: we delete what we kept straight away.</p>
+      <div class="btn-row">
+        {% if owner and configured %}
+        <form method="post" action="/app/servers/on">
+          <input type="hidden" name="csrf" value="{{ csrf }}">
+          <button class="btn btn-primary" type="submit">Turn on server checks</button>
+        </form>
+        {% elif not configured %}
+        <span class="chip tone-info">Coming soon to your account</span>
+        {% else %}
+        <p class="muted small">Ask the person who connected your company to turn on server checks.</p>
+        {% endif %}
+        <a class="btn btn-ghost" href="/demo/servers">See a sample</a>
+      </div>
+    </div>
+  </section>
+
+  {% else %}
+  {# ------------------------------------------------------------ on #}
+  {% if row.state != 'ok' %}
+  <section class="report-section">
+    <div class="card srv-state srv-{{ row.state }}">
+      {% if row.state == 'waiting' %}
+      <p><strong>Reading your servers from Microsoft Defender.</strong> This usually takes a minute or two. Refresh this page soon.</p>
+      {% elif row.state == 'consent' %}
+      <p><strong>Waiting for approval.</strong> {{ row.detail }}</p>
+      {% elif row.state == 'permission' %}
+      <p><strong>Almost there.</strong> {{ row.detail }}</p>
+      {% elif row.state == 'no-defender' %}
+      <p><strong>Microsoft Defender isn't protecting any servers yet.</strong> {{ row.detail }}</p>
+      {% else %}
+      <p><strong>We couldn't read your servers this time.</strong> {{ row.detail }}</p>
+      {% endif %}
+      {% if view %}<p class="muted small">Below are the results from {{ view.checked_at|date }}.</p>{% endif %}
+      <div class="btn-row">
+        {% if owner and row.state in ('consent', 'permission') and not demo %}
+        <form method="post" action="/app/servers/approve">
+          <input type="hidden" name="csrf" value="{{ csrf }}">
+          <button class="btn btn-primary btn-sm" type="submit">Approve on Microsoft's page</button>
+        </form>
+        {% endif %}
+        {% if can_check %}
+        <form method="post" action="/app/servers/check">
+          <input type="hidden" name="csrf" value="{{ csrf }}">
+          <button class="btn btn-ghost btn-sm" type="submit">Check now</button>
+        </form>
+        {% endif %}
+      </div>
+    </div>
+  </section>
+  {% endif %}
+
+  {% if view %}
+  <section class="report-section" id="fix-first">
+    <h2>Fix these first <span class="count">most serious at the top</span></h2>
+    {% if view.findings %}
+    <div class="threat-list">
+      {% for f in view.findings %}{% set tone = LEVEL[f.level] %}
+      <article class="card threat t-{{ 'urgent' if f.level == 'urgent' else 'warn' }}">
+        <div class="threat-top">
+          <span class="chip tone-{{ tone[0] }}">{{ tone[1] }}</span>
+          <span class="muted small">from {{ f.source }}</span>
+        </div>
+        <h3>{{ f.title }}</h3>
+        <p>{{ f.detail }}</p>
+        <p class="srv-action"><strong>What to do:</strong> {{ f.action }}</p>
+      </article>
+      {% endfor %}
+    </div>
+    {% else %}
+    <div class="card threat-clear">
+      <p><span class="chip tone-good">All clear</span> Microsoft Defender reports nothing serious on your servers.</p>
+    </div>
+    {% endif %}
+  </section>
+
+  <section class="report-section" id="all-servers">
+    <h2>All servers <span class="count">{{ view.rows|length }} protected by Defender</span></h2>
+    {% if view.rows %}
+    <div class="card table-wrap">
+      <table class="table srv-table">
+        <thead><tr><th>Server</th><th>Where it runs</th><th>Windows</th><th>Support</th><th>Protection</th><th>Serious holes</th><th>Last report</th></tr></thead>
+        <tbody>
+        {% for r in view.rows %}
+        <tr class="srv-row w-{{ r.worst }}">
+          <td><b>{{ r.name }}</b>{% if r.exchange %}<br><span class="muted small">{{ r.exchange.label }}</span>{% endif %}</td>
+          <td>{{ r.where }}</td>
+          <td>{{ r.os.label }}</td>
+          <td><span class="chip tone-{{ r.support.tone }}">{{ r.support.text }}</span></td>
+          <td>
+            <span class="chip tone-{{ r.protection.tone }}">{{ r.protection.text }}</span>
+            {% if owner and not demo %}
+            <details class="srv-av">
+              <summary>{{ 'Change' if r.other_av else 'Another antivirus?' }}</summary>
+              <form method="post" action="/app/servers/antivirus" class="srv-av-form">
+                <input type="hidden" name="csrf" value="{{ csrf }}">
+                <input type="hidden" name="server" value="{{ r.id }}">
+                <label class="small" for="av-{{ loop.index }}">Antivirus that protects {{ r.name }}</label>
+                <input id="av-{{ loop.index }}" name="antivirus" maxlength="40" value="{{ r.other_av }}" placeholder="e.g. Sophos">
+                <button class="btn btn-ghost btn-sm" type="submit">Save</button>
+                <span class="muted small">Leave empty to remove. We mark it "you told us": we can't check it.</span>
+              </form>
+            </details>
+            {% endif %}
+          </td>
+          <td><span class="chip tone-{{ r.updates.tone }}">{{ r.updates.text }}</span></td>
+          <td>{{ r.reported }}</td>
+        </tr>
+        {% endfor %}
+        </tbody>
+      </table>
+    </div>
+    <p class="muted small">Serious holes: critical and high-risk security holes Microsoft Defender found, from its own software list. "Office or hosting" means not in Azure, AWS or Google Cloud.</p>
+    {% else %}
+    <div class="card empty-state">
+      <p>Microsoft Defender isn't protecting any servers in your company yet. Add Defender to your servers (Defender for Business servers cost $3 per server per month and need Business Premium or Defender for Business), and they'll appear here the next day.</p>
+    </div>
+    {% endif %}
+  </section>
+
+  <section class="report-section" id="blind-spots">
+    <h2>What we couldn't check <span class="count">so a clean report never hides a blind spot</span></h2>
+    <div class="card">
+      <ul class="srv-blind">
+        {% for title, text in view.blind %}<li><strong>{{ title }}.</strong> {{ text }}</li>{% endfor %}
+      </ul>
+    </div>
+  </section>
+  {% endif %}
+
+  {% if not demo %}
+  <section class="report-section">
+    <div class="card srv-manage">
+      <p class="muted small">From Microsoft Defender, read about once a day{% if row.checked_at %} · last read {{ row.checked_at|date }}{% endif %}. Defender updates most server details a few times a day. Rules decide every finding; nothing on your servers is changed.</p>
+      <div class="btn-row">
+        {% if can_check and row.state == 'ok' %}
+        <form method="post" action="/app/servers/check">
+          <input type="hidden" name="csrf" value="{{ csrf }}">
+          <button class="btn btn-ghost btn-sm" type="submit">Check now</button>
+        </form>
+        {% endif %}
+        {% if owner %}
+        <details class="srv-off-confirm">
+          <summary class="btn btn-ghost btn-sm">Turn off server checks</summary>
+          <form method="post" action="/app/servers/off">
+            <input type="hidden" name="csrf" value="{{ csrf }}">
+            <p class="small">We'll stop reading your servers and delete the server details we kept, including the antivirus notes you added. You can turn it on again later.</p>
+            <button class="btn btn-danger btn-sm" type="submit">Turn off and delete</button>
+          </form>
+        </details>
+        {% endif %}
+      </div>
+    </div>
+  </section>
+  {% endif %}
+  {% endif %}
+</div>
+{% endblock %}

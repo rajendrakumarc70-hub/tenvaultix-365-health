@@ -66,6 +66,8 @@ class Settings:
     razorpay_key_id: str = ""  # TVX_RAZORPAY_KEY_ID: online payments (Razorpay Dashboard > Account & Settings > API keys)
     razorpay_key_secret: str = ""  # TVX_RAZORPAY_KEY_SECRET
     razorpay_webhook_secret: str = ""  # TVX_RAZORPAY_WEBHOOK_SECRET: the secret typed when adding the webhook
+    servers_client_id: str = ""  # TVX_SERVERS_CLIENT_ID: the separate "Tenvaultix Server Checks" app (optional)
+    servers_client_secret: str = ""  # TVX_SERVERS_CLIENT_SECRET; leave empty to use the main certificate instead
 
     @property
     def has_certificate(self) -> bool:
@@ -82,6 +84,15 @@ class Settings:
             key = self.cert_private_key or Path(self.cert_path).read_text()
             return {"private_key": key, "thumbprint": self.cert_thumbprint.replace(":", "").upper()}
         return self.client_secret
+
+    @property
+    def servers_configured(self) -> bool:
+        """Server checks can be offered: the second app is registered and we can sign in as it."""
+        return bool(self.servers_client_id and self.base_url and (self.servers_client_secret or self.has_certificate))
+
+    def servers_credential(self):
+        """The server-checks app's own secret, or the same certificate as the main app (upload it to both)."""
+        return self.servers_client_secret or (self.client_credential() if self.has_certificate else "")
 
     def url(self, path: str) -> str:
         return self.base_url.rstrip("/") + path
@@ -152,4 +163,6 @@ def load_settings() -> Settings:
         razorpay_key_id=_env("TVX_RAZORPAY_KEY_ID").strip(),
         razorpay_key_secret=_env("TVX_RAZORPAY_KEY_SECRET").strip(),
         razorpay_webhook_secret=_env("TVX_RAZORPAY_WEBHOOK_SECRET").strip(),
+        servers_client_id=_env("TVX_SERVERS_CLIENT_ID"),
+        servers_client_secret=_env("TVX_SERVERS_CLIENT_SECRET"),
     )

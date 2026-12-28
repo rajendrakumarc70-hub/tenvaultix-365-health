@@ -30,6 +30,7 @@
           {% if not console.me.tenant_matches %} TVX_OPS_TENANT_ID doesn't match the tenant you signed in from. Yours is <code>{{ console.me.tid }}</code>.{% endif %}{% endif %}</td></tr>
         {% endif %}
         <tr><td class="perm-name">TVX_SCHEDULER</td><td>{% if settings.scheduler %}<span class="chip good">on</span> automatic scans{% if scheduler_last %} · last check {{ scheduler_last.at|date }}, {{ scheduler_last.scans }} scan{{ 's' if scheduler_last.scans != 1 }}{% else %} · first check within a minute of starting{% endif %}{% else %}<span class="chip sev-medium">off</span> weekly and daily scans only run if <code>python -m app.cli scan-due</code> runs every hour. Set TVX_SCHEDULER=on to run them inside the app.{% endif %}</td></tr>
+        <tr><td class="perm-name">TVX_SERVERS_CLIENT_ID</td><td>{% if settings.servers_configured %}<span class="chip good">set</span> server checks can be offered to customers{% elif settings.servers_client_id %}<span class="chip sev-high">no credential</span> upload the main certificate to the server-checks app, or set TVX_SERVERS_CLIENT_SECRET{% else %}<span class="chip sev-medium">not set</span> optional: server checks show as "coming soon" (step 3){% endif %}</td></tr>
         <tr><td class="perm-name">Running version</td><td>{{ settings.version or 'unknown' }}</td></tr>
         <tr><td class="perm-name">Your address</td><td><code>{{ your_ip }}</code> as this app sees it. It should be your own internet address, not the proxy's; if it isn't, see TVX_CLIENT_IP_HEADER in the deployment guide.</td></tr>
       </tbody>
@@ -95,6 +96,24 @@
       </tbody>
     </table>
   </div>
+
+  <h2 id="servers">3. Optional: server checks</h2>
+  <p>Server checks read a customer's servers from Microsoft Defender. They use a <strong>second</strong> app registration, so customers who never turn them on never see Defender permissions, and turning them off is complete.</p>
+  <ol>
+    <li>New registration: name <code>Tenvaultix Server Checks</code>, <strong>multitenant</strong>, redirect URI (type <em>Web</em>) <code>{{ settings.url('/app/servers/callback') }}</code>.</li>
+    <li>Under Certificates &amp; secrets, upload the <strong>same certificate</strong> as the main app (or create a client secret for TVX_SERVERS_CLIENT_SECRET).</li>
+    <li>Under API permissions &gt; Add a permission &gt; APIs my organization uses, search <code>WindowsDefenderATP</code>, choose <strong>Application permissions</strong> and add only these, read-only:</li>
+  </ol>
+  <div class="card table-wrap">
+    <table class="table">
+      <tbody>{% for name, why in server_permissions %}<tr><td class="perm-name">{{ name }}</td><td>{{ why }}</td></tr>{% endfor %}</tbody>
+    </table>
+  </div>
+  <ol start="4">
+    <li>Set <code>TVX_SERVERS_CLIENT_ID</code> to its Application (client) ID and restart. The Servers page then offers "Turn on server checks" to company owners; a customer's Global Administrator approves this app on Microsoft's page.</li>
+    <li>Complete publisher verification for this app too.</li>
+  </ol>
+
   <p>The README in the repository has the full deployment steps.</p>
 </div>
 {% endblock %}
