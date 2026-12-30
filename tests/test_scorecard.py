@@ -24,8 +24,8 @@ def test_funnel_counts_keep_no_company_and_survive_a_disconnect(tmp_path):
     store.delete_tenant(TENANT)  # deleting again isn't a second disconnect
     assert store.funnel_counts() == {"connected": 1, "first-report": 1, "disconnected": 1}
     assert store.funnel_counts(since=utcnow() + timedelta(minutes=1)) == {}
-    with store._conn() as db:
-        columns = [r["name"] for r in db.all("PRAGMA table_info(funnel_events)")]
+    with store._conn() as db:  # works on SQLite and PostgreSQL alike
+        columns = list(db.one("SELECT * FROM funnel_events LIMIT 1"))
     assert columns == ["id", "kind", "at"]
 
 
