@@ -820,7 +820,8 @@ class Store:
                        "currency, total, data) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
                        (number, fy, seq, sub["tenant_id"], payment_id, sub["id"], _iso(utcnow()), data["currency"],
                         data["paid"] or data["total"], json.dumps(data)))
-            self._save_licence(db, sub["tenant_id"], licence, "Razorpay", summary.format(number=number))
+            # replace, not format(): the summary holds the plan's name, which the team can type braces into
+            self._save_licence(db, sub["tenant_id"], licence, "Razorpay", summary.replace("{number}", number))
             return self._invoice(db.one("SELECT * FROM invoices WHERE number = ?", (number,))), True
 
     def renewing_tenants(self) -> set[str]:

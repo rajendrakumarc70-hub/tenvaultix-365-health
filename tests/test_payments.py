@@ -369,3 +369,18 @@ def test_billing_records_survive_disconnect_and_backups(pw, tmp_path):
     copy.restore_from(tmp_path / "backup.db")
     assert [i["number"] for i in copy.list_invoices()] == [i["number"] for i in pw.store.list_invoices()]
     assert copy.get_subscription("sub_1")["quote"]["total"] == 235882
+
+
+def test_a_plan_name_with_braces_still_records_the_payment(pw):
+    """The licence history line is built with the plan's name, which the team types in the console."""
+    plan = pw.store.get_plan("essentials")
+    pw.store.save_plan({**plan, "name": "Essentials {2027 offer}"}, "test")
+    ada = pw.owner()
+    pw.details(ada)
+    pw.subscribe(ada)
+    r = pw.webhook(ada, "subscription.charged", "sub_1", charge("pay_1"), event_id="evt_1")
+    assert r.status_code == 200 and r.json()["status"] == "charge recorded"
+    [inv] = pw.store.list_invoices(TENANT)
+    assert pw.store.get_tenant(TENANT)["licence_status"] == "active"
+    assert any(f"invoice {inv['number']}: Essentials {{2027 offer}}" in e["summary"]
+               for e in pw.store.licence_events(TENANT))
