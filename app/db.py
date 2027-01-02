@@ -1206,9 +1206,10 @@ class Store:
                 "FROM scans s JOIN "
                 "(SELECT tenant_id, MAX(id) AS id FROM scans WHERE status != 'running'"
                 + (" AND tenant_id = ?" if tenant_id else "") + " GROUP BY tenant_id) m ON m.id = s.id", args)}
+            blank = {c: None for c in db.columns("accounts")}  # a company that connected without a licence has none
         rows = []
         for tid in set(tenants) | set(accounts):
-            tenant, account = tenants.get(tid), accounts.get(tid) or {}
+            tenant, account = tenants.get(tid), accounts.get(tid) or blank
             scan = last.get(tid)
             users = (licensing.staff_count(json.loads(scan["meta"] or "{}"))
                      if scan and scan["status"] == "done" else None)

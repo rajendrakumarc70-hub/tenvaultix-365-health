@@ -117,3 +117,22 @@ def test_buy_before_connecting_remembers_the_plan(pw):
     assert page.url.path == "/app/billing" and "You chose Business" in page.text
     for wrong in ("partner", "trial", "nope"):
         assert ada.get(f"/buy/{wrong}", follow_redirects=False).headers["location"] == "/#pricing"
+
+
+@pytest.mark.parametrize("trial", ["0", "14"])
+def test_every_console_page_opens_for_a_company_without_a_licence_record(tmp_path, trial):
+    """A company that connected on its own (no licence set up in the console first) has no account row. Opening it
+    in the console used to crash on the missing price."""
+    world = PayUWorld(tmp_path)
+    world.store.set_option("trial_days", trial)
+    ada = world.client(ADMIN)
+    world.connect(ada)
+    assert world.store.get_account(TENANT) is None
+    staff = TestClient(world.app, raise_server_exceptions=True)
+    staff.cookies = ada.cookies
+    for path in ("/admin", "/admin/scorecard", "/admin/customers", f"/admin/customers/{TENANT}",
+                 "/admin/customers.csv", "/admin/licences", "/admin/billing", "/admin/pricing", "/admin/errors",
+                 "/admin/security", "/admin/backup"):
+        r = staff.get(path)
+        assert r.status_code == 200, path
+    assert TENANT in staff.get(f"/admin/customers/{TENANT}").text
