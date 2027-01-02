@@ -789,6 +789,7 @@ details.cancel p { margin: 10px 0; }
 .checklist li { padding-left: 30px; position: relative; }
 .checklist li::before { content: "✓"; position: absolute; left: 0; top: 0; width: 20px; height: 20px; border-radius: 50%; display: grid; place-items: center; font-size: .75rem; font-weight: 800; background: var(--good-bg); color: #0b7a4f; }
 .checklist li.todo::before { content: "!"; background: var(--warn-bg); color: #8f5400; }
+.checklist li.ask::before { content: "i"; background: #e6eefc; color: #1d4ed8; font-style: normal; }
 .field.check { display: flex; gap: 10px; align-items: flex-start; }
 .field.check input { width: auto; margin-top: 4px; }
 .field.check span { font-weight: 500; font-size: .9rem; color: var(--ink-2); }

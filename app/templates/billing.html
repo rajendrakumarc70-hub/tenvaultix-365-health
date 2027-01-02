@@ -16,7 +16,25 @@
 <div class="wrap narrow billing">
   <p class="back-link"><a href="/app">← Back to the dashboard</a></p>
 
-  {% if waiting and owner and ready %}
+  {% if waiting and owner and ready and checkout %}
+  <section class="card pay-box{% if highlight == waiting.id %} lit{% endif %}" id="pay">
+    <span class="step">Last step</span>
+    <h2>Pay {{ fmt(waiting.total, waiting.currency) }} on PayU</h2>
+    <p>{{ waiting.quote.label }}, taxes included. On PayU's page, pay by card, UPI AutoPay{% if waiting.total > 1500000 %} (not for this amount: UPI AutoPay stops at ₹15,000){% endif %} or net banking, and approve the automatic renewal. PayU brings you back here when you're done.</p>
+    {% if payu_test %}<p class="muted small">PayU test mode: no real money moves.</p>{% endif %}
+    <div class="btn-row">
+      <form method="post" action="{{ checkout.action }}">
+        {% for name, value in checkout.fields.items() %}<input type="hidden" name="{{ name }}" value="{{ value }}">{% endfor %}
+        <button class="btn btn-sky" type="submit">Pay on PayU</button>
+      </form>
+      <form method="post" action="/app/billing/check" data-busy="Checking with PayU…">
+        <input type="hidden" name="csrf" value="{{ csrf }}">
+        <button class="btn btn-ghost" type="submit">I've paid, check now</button>
+      </form>
+    </div>
+    <p class="muted small">Before each renewal PayU sends you a notice with the amount and date. Cancel any time here.</p>
+  </section>
+  {% elif waiting and owner and ready and not waiting.id.startswith('payu') %}
   <section class="card pay-box{% if highlight == waiting.id %} lit{% endif %}" id="pay">
     <span class="step">Last step</span>
     <h2>Pay {{ fmt(waiting.total, waiting.currency) }} on Razorpay</h2>
@@ -41,12 +59,12 @@
     {% if current.cancel_at_end %}
     <p class="muted">You won't be charged again. Your plan stays active until {{ licence.ends|day if licence.ends else 'the end of the period you paid for' }}.</p>
     {% elif current.status == 'pending' %}
-    <p class="warn-text">The last automatic payment failed. Razorpay will try again over the next few days. Check that your UPI mandate or card is still valid.</p>
+    <p class="warn-text">The last automatic payment failed. {{ current_by }} will try again over the next few days. Check that your UPI mandate or card is still valid.</p>
     {% elif current.current_end %}
     <p class="muted">Next automatic payment on {{ current.current_end|isoday }}. Cancel any time; you keep access until the end of the period you paid for.</p>
     {% endif %}
     <div class="btn-row">
-      <form method="post" action="/app/billing/check" data-busy="Checking with Razorpay…">
+      <form method="post" action="/app/billing/check" data-busy="Checking with {{ current_by }}…">
         <input type="hidden" name="csrf" value="{{ csrf }}">
         <button class="btn btn-ghost btn-sm" type="submit">Check payment status</button>
       </form>
@@ -131,6 +149,6 @@
     <p class="muted">No invoices yet. Each payment adds one here, ready to print or save as PDF.</p>
     {% endif %}
   </section>
-  <p class="muted small fine">Payments are handled by Razorpay. Tenvaultix never sees your card, bank or UPI details.</p>
+  <p class="muted small fine">Payments are handled by {{ current_by if current else (by or 'Razorpay') }}. Tenvaultix never sees your card, bank or UPI details.</p>
 </div>
 {% endblock %}

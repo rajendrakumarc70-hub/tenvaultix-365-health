@@ -137,6 +137,13 @@ def main(argv: list[str] | None = None) -> int:
         return 0 if scan["status"] == "done" else 1
 
     from .safety import stop_state
+    if settings.payu_configured:  # PayU renewals: the notice before each charge, then the charge
+        from . import billing, payu
+        from .scheduler import payments_tick
+        client = payu.PayU(settings.payu_key, settings.payu_salt, live=settings.payu_live)
+        payments_tick(store, lambda: billing.payu_renew(
+            store, lambda area, code, detail=None, tenant_id=None: store.add_problem(area, code, detail, tenant_id),
+            client))
     if stop_state(settings, store):
         print("The emergency stop is on, so no scans run. Turn it off in the console (Security).", file=sys.stderr)
         return 0

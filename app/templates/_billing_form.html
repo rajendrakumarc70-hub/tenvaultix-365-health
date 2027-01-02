@@ -8,6 +8,7 @@
     <label class="field"><span>State (India)</span>
       <select name="state_code"><option value="">Choose…</option>{% for code, name in states.items() %}<option value="{{ code }}"{% if prefill.state_code == code %} selected{% endif %}>{{ name }}</option>{% endfor %}</select></label>
     <label class="field"><span>GSTIN (if registered)</span><input type="text" name="gstin" maxlength="15" value="{{ prefill.gstin or '' }}" placeholder="15 characters" autocapitalize="characters"><small>Lets your business claim the GST back.</small></label>
+    <label class="field"><span>Mobile number{% if not phone_needed %} (optional){% endif %}</span><input type="tel" name="phone" maxlength="20" inputmode="tel" autocomplete="tel" value="{{ prefill.phone or '' }}" placeholder="9876543210"{% if phone_needed %} required{% endif %}><small>For payment and renewal messages.</small></label>
     <label class="field wide"><span>Billing address</span><textarea name="address" rows="2" maxlength="300" required>{{ prefill.address or '' }}</textarea></label>
   </div>
   <button class="btn btn-primary" type="submit">Save billing details</button>

@@ -28,6 +28,7 @@ from markupsafe import Markup, escape
 
 from . import (ai, azure_costs, blueprint, demo, email_threats, fixes, investigate, licensing, payments, problems,
                relations, safety, scheduler, servers)
+from . import billing, payu as payu_api
 from .billing import add_billing
 from .auth import LoginError, MicrosoftAuth, consent_error_message, is_consent_admin
 from .checks import catalog, results_for_domain, run_checks
@@ -180,13 +181,15 @@ def create_app(settings: Settings | None = None, store: Store | None = None,
                arm_factory: Callable[[str], GraphClient] | None = None,
                app_roles: Callable[[str], list[str]] | None = None,
                assistant: "ai.Assistant | None" = None,
-               razorpay: "payments.Razorpay | None" = None,
+               razorpay: "payments.Razorpay | None" = None, payu: "payu_api.PayU | None" = None,
                defender_factory: Callable[[str], GraphClient] | None = None) -> FastAPI:
     settings = settings or load_settings()
     store = store or Store(settings.database)
     resolver = resolver or SystemResolver()
     if razorpay is None and settings.razorpay_key_id and settings.razorpay_key_secret:
         razorpay = payments.Razorpay(settings.razorpay_key_id, settings.razorpay_key_secret)
+    if payu is None and settings.payu_configured:
+        payu = payu_api.PayU(settings.payu_key, settings.payu_salt, live=settings.payu_live)
     auth = auth or MicrosoftAuth(settings)
     if graph_factory is None:
         def graph_factory(tenant_id: str) -> GraphClient:
@@ -218,13 +221,17 @@ def create_app(settings: Settings | None = None, store: Store | None = None,
     def refresh_servers(tenant_id: str) -> str:
         return servers.refresh(store, tenant_id, defender_factory)
 
+    def renew_payu() -> int:  # PayU renewals: the notice before each charge, then the charge
+        return billing.payu_renew(store, record, payu)
+
     @asynccontextmanager
     async def lifespan(_app: FastAPI):
         if settings.scheduler:
             scheduler.start(store, collect_tenant, paused=lambda: stopped() is not None,
                             workers=settings.scan_workers, keep_reports=settings.keep_reports_days,
                             alerts=lambda tid: email_threats.fetch(graph_factory(tid)),
-                            servers=refresh_servers if settings.servers_configured else None)
+                            servers=refresh_servers if settings.servers_configured else None,
+                            payments=renew_payu if payu is not None else None)
         yield
 
     app = FastAPI(title="Tenvaultix 365 Health Check", docs_url=None, redoc_url=None, openapi_url=None,
@@ -693,7 +700,7 @@ def create_app(settings: Settings | None = None, store: Store | None = None,
                       running=running, scans=scans, members=store.list_members(tenant["id"]),
                       changes=store.list_fixes(tenant["id"]), fix_catalog=fixes.FIXES,
                       licence=licence_view(tenant, latest), scanning_allowed=can_scan(tenant),
-                      billing_on=razorpay is not None, renewing=tenant["id"] in store.renewing_tenants(),
+                      billing_on=razorpay is not None or payu is not None, renewing=tenant["id"] in store.renewing_tenants(),
                       threats=email_threats.view(store.list_email_alerts(tenant["id"])),
                       threats_blocked="email_alerts" in ((latest or {}).get("meta") or {}).get("no_permission", []),
                       connections=((latest or {}).get("meta") or {}).get("relations"),
@@ -1447,6 +1454,6 @@ def create_app(settings: Settings | None = None, store: Store | None = None,
     # ------------------------------------------------------------ online payments (/app/billing, Razorpay)
 
     add_billing(app, store=store, settings=settings, render=render, message=message, flash=flash, csrf_ok=csrf_ok,
-                membership=membership, record=record, razorpay=razorpay)
+                membership=membership, record=record, razorpay=razorpay, payu=payu)
 
     return app

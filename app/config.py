@@ -66,6 +66,10 @@ class Settings:
     razorpay_key_id: str = ""  # TVX_RAZORPAY_KEY_ID: online payments (Razorpay Dashboard > Account & Settings > API keys)
     razorpay_key_secret: str = ""  # TVX_RAZORPAY_KEY_SECRET
     razorpay_webhook_secret: str = ""  # TVX_RAZORPAY_WEBHOOK_SECRET: the secret typed when adding the webhook
+    payu_key: str = ""  # TVX_PAYU_KEY: PayU merchant key (PayU Dashboard > Developers > API keys), for PayU payments
+    payu_salt: str = ""  # TVX_PAYU_SALT: the merchant salt that goes with it (use the version 2 salt)
+    payu_live: bool = False  # TVX_PAYU_ENV=live: real money; anything else uses PayU's test system
+    payment_provider: str = ""  # TVX_PAYMENT_PROVIDER: razorpay or payu, when both are set up
     servers_client_id: str = ""  # TVX_SERVERS_CLIENT_ID: the separate "Tenvaultix Server Checks" app (optional)
     servers_client_secret: str = ""  # TVX_SERVERS_CLIENT_SECRET; leave empty to use the main certificate instead
 
@@ -84,6 +88,21 @@ class Settings:
             key = self.cert_private_key or Path(self.cert_path).read_text()
             return {"private_key": key, "thumbprint": self.cert_thumbprint.replace(":", "").upper()}
         return self.client_secret
+
+    @property
+    def payu_configured(self) -> bool:
+        return bool(self.payu_key and self.payu_salt and self.base_url)
+
+    @property
+    def payments_by(self) -> str | None:
+        """Which payment company new subscriptions go to: "razorpay", "payu" or None. Subscriptions made earlier
+        keep working with the company they were made with, as long as its keys stay set."""
+        razorpay = bool(self.razorpay_key_id and self.razorpay_key_secret)
+        if self.payment_provider == "payu" and self.payu_configured:
+            return "payu"
+        if self.payment_provider == "razorpay" and razorpay:
+            return "razorpay"
+        return "razorpay" if razorpay else "payu" if self.payu_configured else None
 
     @property
     def servers_configured(self) -> bool:

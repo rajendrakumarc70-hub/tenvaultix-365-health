@@ -208,8 +208,13 @@ CREATE TABLE IF NOT EXISTS rzp_plans (        -- Razorpay plan for each price, c
     plan_id TEXT NOT NULL,
     created_at TEXT NOT NULL
 );
-CREATE TABLE IF NOT EXISTS subscriptions (    -- Razorpay subscriptions; kept after a disconnect
-    id TEXT PRIMARY KEY,                      -- Razorpay's sub_... id
+CREATE TABLE IF NOT EXISTS billing_contacts (  -- a mobile number for the billing details (PayU needs one)
+    tenant_id TEXT PRIMARY KEY,
+    phone TEXT,
+    updated_at TEXT NOT NULL
+);
+CREATE TABLE IF NOT EXISTS subscriptions (    -- online subscriptions (Razorpay or PayU); kept after a disconnect
+    id TEXT PRIMARY KEY,                      -- Razorpay's sub_... id, or our payu... id for PayU
     tenant_id TEXT NOT NULL,
     plan TEXT NOT NULL,
     cycle TEXT NOT NULL,
@@ -226,6 +231,23 @@ CREATE TABLE IF NOT EXISTS subscriptions (    -- Razorpay subscriptions; kept af
     updated_at TEXT NOT NULL
 );
 CREATE INDEX IF NOT EXISTS subscriptions_by_tenant ON subscriptions(tenant_id, created_at);
+CREATE TABLE IF NOT EXISTS payu_mandates (    -- PayU subscriptions: the standing instruction and the next renewal
+    subscription_id TEXT PRIMARY KEY,         -- subscriptions.id; also the txnid of the first payment
+    checkout TEXT NOT NULL,                   -- the exact values sent to PayU's payment page (JSON)
+    authpayuid TEXT,                          -- PayU's id for the first payment, which names the mandate
+    mode TEXT,                                -- how the customer paid: CC, DC, UPI, NB...
+    next_debit TEXT,                          -- date of the next renewal (India time)
+    charges INTEGER NOT NULL DEFAULT 0,       -- successful charges so far, the first payment included
+    notice_for TEXT,                          -- the date promised in the pre-debit notice for the next renewal
+    notice_at TEXT,
+    charge_txnid TEXT,                        -- the latest attempt at the next renewal
+    charge_at TEXT,
+    charge_state TEXT,                        -- that attempt: pending or failed (empty once it's paid)
+    attempts INTEGER NOT NULL DEFAULT 0,      -- attempts at the next renewal
+    last_error TEXT,
+    updated_at TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS payu_mandates_by_charge ON payu_mandates(charge_txnid);
 CREATE TABLE IF NOT EXISTS invoices (         -- one per successful charge; kept for the GST record period
     id {id},
     number TEXT NOT NULL UNIQUE,              -- TVX/26-27/00001: unbroken series per financial year
@@ -313,7 +335,8 @@ SESSION_TOUCH = timedelta(minutes=5)  # how often a session's "last seen" time i
 # Full backups and copies between databases: parents before children. Sessions and leases are never copied.
 TABLES = ("plans", "options", "accounts", "licence_events", "licences", "tenants", "members", "scans", "fixes",
           "problems", "audit", "azure_costs", "ai_settings", "ai_notes", "ai_messages", "billing_profiles", "rzp_plans",
-          "subscriptions", "invoices", "email_alerts", "investigations", "funnel_events", "servers", "server_notes")
+          "subscriptions", "invoices", "email_alerts", "investigations", "funnel_events", "servers", "server_notes",
+          "billing_contacts", "payu_mandates")
 SERIAL_TABLES = ("scans", "fixes", "problems", "licence_events", "audit", "licences", "ai_notes", "ai_messages",
                  "invoices", "investigations", "funnel_events")
 KEEP_INVESTIGATIONS = (90, 50)  # days, and at most this many per company
@@ -731,7 +754,8 @@ class Store:
 
     def billing_profile(self, tenant_id: str) -> dict | None:
         with self._conn() as db:
-            return db.one("SELECT * FROM billing_profiles WHERE tenant_id = ?", (tenant_id,))
+            return db.one("SELECT b.*, c.phone FROM billing_profiles b LEFT JOIN billing_contacts c "
+                          "ON c.tenant_id = b.tenant_id WHERE b.tenant_id = ?", (tenant_id,))
 
     def save_billing_profile(self, tenant_id: str, profile: dict, by: str) -> None:
         now = _iso(utcnow())
@@ -741,6 +765,9 @@ class Store:
                        f"VALUES (?, {', '.join('?' for _ in cols)}, ?, ?) ON CONFLICT (tenant_id) DO UPDATE SET "
                        + ", ".join(f"{c} = excluded.{c}" for c in (*cols, "updated_at", "updated_by")),
                        (tenant_id, *[profile.get(c) for c in cols], now, by))
+            db.execute("INSERT INTO billing_contacts (tenant_id, phone, updated_at) VALUES (?, ?, ?) "
+                       "ON CONFLICT (tenant_id) DO UPDATE SET phone = excluded.phone, updated_at = excluded.updated_at",
+                       (tenant_id, profile.get("phone"), now))
 
     def rzp_plan(self, key: str) -> str | None:
         with self._conn() as db:
@@ -784,6 +811,65 @@ class Store:
             db.execute(f"UPDATE subscriptions SET {', '.join(f + ' = ?' for f in allowed)}, updated_at = ? "
                        "WHERE id = ?", (*[fields[f] for f in allowed], _iso(utcnow()), subscription_id))
 
+    # ---------------------------------------------------------------- PayU mandates
+
+    PAYU_FIELDS = ("authpayuid", "mode", "next_debit", "charges", "notice_for", "notice_at", "charge_txnid",
+                   "charge_at", "charge_state", "attempts", "last_error")
+
+    @staticmethod
+    def _mandate(row: dict | None) -> dict | None:
+        return {**row, "checkout": json.loads(row["checkout"])} if row else None
+
+    def add_payu_mandate(self, subscription_id: str, checkout: dict) -> None:
+        with self._conn() as db:
+            db.execute("INSERT INTO payu_mandates (subscription_id, checkout, updated_at) VALUES (?, ?, ?)",
+                       (subscription_id, json.dumps(checkout), _iso(utcnow())))
+
+    def payu_mandate(self, subscription_id: str) -> dict | None:
+        with self._conn() as db:
+            return self._mandate(db.one("SELECT * FROM payu_mandates WHERE subscription_id = ?", (subscription_id,)))
+
+    def payu_mandate_for_charge(self, txnid: str) -> dict | None:
+        with self._conn() as db:
+            return self._mandate(db.one("SELECT * FROM payu_mandates WHERE charge_txnid = ?", (txnid,)))
+
+    def update_payu_mandate(self, subscription_id: str, **fields) -> None:
+        allowed = [f for f in self.PAYU_FIELDS if f in fields]
+        if not allowed:
+            return
+        with self._conn() as db:
+            db.execute(f"UPDATE payu_mandates SET {', '.join(f + ' = ?' for f in allowed)}, updated_at = ? "
+                       "WHERE subscription_id = ?", (*[fields[f] for f in allowed], _iso(utcnow()), subscription_id))
+
+    def claim_payu_charge(self, subscription_id: str, charges: int, attempts: int, txnid: str,
+                          at: datetime | None = None) -> bool:
+        """Start one attempt at the next renewal. One statement that only succeeds if nobody else started an
+        attempt since `attempts` was read, so two servers can never charge the same renewal twice."""
+        with self._conn() as db:
+            return db.execute(
+                "UPDATE payu_mandates SET charge_txnid = ?, charge_at = ?, attempts = attempts + 1, updated_at = ? "
+                "WHERE subscription_id = ? AND charges = ? AND attempts = ?",
+                (txnid, _iso(at or utcnow()), _iso(utcnow()), subscription_id, charges, attempts)).rowcount == 1
+
+    def payu_paid(self, subscription_id: str, charges: int, authpayuid: str | None, mode: str | None,
+                  next_debit: str) -> bool:
+        """Record a charge on the mandate (the first payment when `charges` is 0): the count goes up and the next
+        renewal moves on. Only if the count is still `charges`, so the same charge confirmed twice at once (the
+        customer's return, a webhook and the scheduler) moves it on once."""
+        with self._conn() as db:
+            return db.execute(
+                "UPDATE payu_mandates SET charges = charges + 1, authpayuid = COALESCE(authpayuid, ?), "
+                "mode = COALESCE(mode, ?), next_debit = ?, notice_for = NULL, notice_at = NULL, charge_state = NULL, "
+                "attempts = 0, last_error = NULL, updated_at = ? WHERE subscription_id = ? AND charges = ?",
+                (authpayuid, mode, next_debit, _iso(utcnow()), subscription_id, charges)).rowcount == 1
+
+    def payu_renewing(self) -> list[str]:
+        """PayU subscriptions whose renewals the scheduler looks after: paid for, and not yet stopped."""
+        with self._conn() as db:
+            rows = db.all("SELECT s.id FROM subscriptions s JOIN payu_mandates m ON m.subscription_id = s.id "
+                          "WHERE s.status IN ('active', 'pending') AND m.authpayuid IS NOT NULL ORDER BY s.id")
+        return [r["id"] for r in rows]
+
     def webhook_seen(self, event_id: str, event: str) -> bool:
         """True if this notification was handled before; otherwise remembers it and returns False."""
         with self._conn() as db:
@@ -801,7 +887,7 @@ class Store:
         return {**row, "data": json.loads(row["data"])} if row else None
 
     def record_charge(self, sub: dict, payment_id: str, data: dict, prefix: str, issued_on, licence: dict,
-                      summary: str) -> tuple[dict, bool]:
+                      summary: str, by: str = "Razorpay") -> tuple[dict, bool]:
         """One successful charge: the next invoice number in the financial year's series, and the licence extended,
         in one transaction. A charge seen before returns its invoice and False."""
         fy = payments.financial_year(issued_on)
@@ -821,7 +907,7 @@ class Store:
                        (number, fy, seq, sub["tenant_id"], payment_id, sub["id"], _iso(utcnow()), data["currency"],
                         data["paid"] or data["total"], json.dumps(data)))
             # replace, not format(): the summary holds the plan's name, which the team can type braces into
-            self._save_licence(db, sub["tenant_id"], licence, "Razorpay", summary.replace("{number}", number))
+            self._save_licence(db, sub["tenant_id"], licence, by, summary.replace("{number}", number))
             return self._invoice(db.one("SELECT * FROM invoices WHERE number = ?", (number,))), True
 
     def renewing_tenants(self) -> set[str]:

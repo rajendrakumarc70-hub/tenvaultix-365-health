@@ -572,6 +572,9 @@ def add_console(app: FastAPI, *, store: Store, settings, render: Callable, messa
                     test_keys=settings.razorpay_key_id.startswith("rzp_test_"),
                     webhook=bool(settings.razorpay_webhook_secret),
                     webhook_url=f"{settings.base_url}/webhooks/razorpay", states=payments.STATES,
+                    provider=settings.payments_by, payu=settings.payu_configured, payu_live=settings.payu_live,
+                    payu_webhook_url=f"{settings.base_url}/webhooks/payu", scheduler=settings.scheduler,
+                    payu_return_url=f"{settings.base_url}/billing/payu/return",
                     durable=store.postgres,
                     invoices=store.list_invoices(limit=100), names=names, fmt=payments.money)
 

@@ -63,7 +63,7 @@
   <p>You sign in on Microsoft's pages. We receive your name, email address and organization ID, and never your password. We use one session cookie to keep you signed in; it expires after 8 hours, and signing out ends it on our server straight away. The sign-out page can also end your sign-in on every device.</p>
 
   <h2>Payments</h2>
-  <p>Online payments are handled by Razorpay, a payment company regulated by the Reserve Bank of India. You pay on Razorpay's page; we never see or store your card, bank or UPI details. We receive the payment's reference, amount and status, and keep your billing details (company name, address, GSTIN, invoice email) and your invoices, as GST law requires.</p>
+  <p>Online payments are handled by {{ 'PayU' if settings.payments_by == 'payu' else 'Razorpay' }}, a payment company regulated by the Reserve Bank of India. You pay on {{ 'PayU' if settings.payments_by == 'payu' else 'Razorpay' }}'s page; we never see or store your card, bank or UPI details. We receive the payment's reference, amount and status, and keep your billing details (company name, address, GSTIN, invoice email, mobile number) and your invoices, as GST law requires.{% if settings.payments_by == 'payu' %} Your mobile number and invoice email are shared with PayU, which sends you a notice before each automatic renewal.{% endif %}</p>
 
   <h2>Deleting your data</h2>
   <p>The owner can press <em>Disconnect</em> on the dashboard at any time, which deletes every report and team entry for your company immediately. Billing details and invoices are kept for as long as tax law requires, even after a disconnect. To withdraw our read access as well, remove the app in Microsoft Entra admin center &gt; Enterprise apps.</p>

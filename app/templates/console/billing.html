@@ -2,17 +2,25 @@
 {% block title %}Billing{% endblock %}
 {% block heading %}Billing{% endblock %}
 {% block content %}
-<p class="muted">Online payments with Razorpay: customers subscribe from <em>Plan and billing</em> in their dashboard, Razorpay charges them automatically, and every charge extends their licence and creates a GST invoice here.</p>
+<p class="muted">Online payments with {% if provider == 'payu' %}PayU{% else %}Razorpay{% endif %}: customers subscribe from <em>Plan and billing</em> in their dashboard, renewals are charged automatically, and every charge extends their licence and creates a GST invoice here.{% if payu and keys %} Both Razorpay and PayU are set up: new subscriptions go to {% if provider == 'payu' %}PayU{% else %}Razorpay{% endif %} (<code>TVX_PAYMENT_PROVIDER</code> chooses); earlier ones keep working with the one they were made with.{% endif %}</p>
 
 <section class="panel" id="setup">
   <header class="panel-head"><h2>Set-up</h2></header>
   <ul class="checklist pad">
+    {% if provider == 'payu' %}
+    <li class="ok"><strong>PayU merchant key and salt</strong>: set{% if not payu_live %} (<em>test mode</em>: payments go to PayU's test system and no real money moves; set <code>TVX_PAYU_ENV=live</code> with the live key and salt to take real payments){% endif %}.</li>
+    <li class="ask"><strong>PayU Subscriptions</strong>: ask PayU (your account manager or support) to switch on Subscriptions, also called standing instructions or recurring payments, for the account. Without it, the first payment works but renewals are refused.</li>
+    <li class="{{ 'ok' if scheduler else 'todo' }}"><strong>Automatic renewals</strong>: {% if scheduler %}the scheduler sends PayU's notice a few days before each renewal, then charges it.{% else %}turn on <code>TVX_SCHEDULER=on</code>, or run <code>python -m app.cli scan-due</code> every hour: PayU renewals are charged from here.{% endif %}</li>
+    <li class="ok"><strong>Webhook (optional)</strong>: in PayU's dashboard (Developers, Webhooks) you can add <code>{{ payu_webhook_url }}</code> for successful and failed payments. It only makes us check with PayU sooner; customers come back to <code>{{ payu_return_url }}</code> either way.</li>
+    {% else %}
     <li class="{{ 'ok' if keys else 'todo' }}"><strong>Razorpay API keys</strong>: {% if keys %}set{% if test_keys %} (<em>test mode</em>: no real money moves){% endif %}.{% else %}not set. Add <code>TVX_RAZORPAY_KEY_ID</code> and <code>TVX_RAZORPAY_KEY_SECRET</code> in the server's environment settings (Razorpay Dashboard, Account &amp; Settings, API keys).{% endif %}</li>
     <li class="{{ 'ok' if webhook else 'todo' }}"><strong>Webhook</strong>: {% if webhook %}secret set.{% else %}not set.{% endif %} In Razorpay (Accounts &amp; Settings, Webhooks) add <code>{{ webhook_url }}</code> with the <em>subscription</em> events, choose a secret, and put the same secret in <code>TVX_RAZORPAY_WEBHOOK_SECRET</code>.</li>
+    {% if not keys %}<li class="todo"><strong>Or PayU</strong>: to take payments with PayU instead, set <code>TVX_PAYU_KEY</code> and <code>TVX_PAYU_SALT</code> (PayU Dashboard, Developers, API keys: the merchant key and salt, not a client id and secret).</li>{% endif %}
+    {% endif %}
     <li class="{{ 'ok' if not missing else 'todo' }}"><strong>Your company's details for invoices</strong>: {% if missing %}still needed: {{ missing|join(', ') }}.{% else %}complete.{% endif %}</li>
     <li class="{{ 'ok' if durable else 'todo' }}"><strong>Permanent database</strong>: {% if durable %}PostgreSQL, so invoices are kept.{% else %}this server keeps data in a SQLite file. Invoices must be kept for years and numbered without gaps: on a host whose disk is wiped on restart (like Render's free plan) use PostgreSQL (<code>TVX_DATABASE_URL</code>) before taking real payments. A server with a permanent disk is fine.{% endif %}</li>
   </ul>
-  <p class="pad small muted">Customers can pay online once the first three are done; until then their billing page says to contact you. Sort out the fourth before taking real money.</p>
+  <p class="pad small muted">Customers can pay online once the payment keys and your company's details are in; until then their billing page says to contact you. Sort out the database before taking real money.</p>
 </section>
 
 <section class="panel" id="seller">

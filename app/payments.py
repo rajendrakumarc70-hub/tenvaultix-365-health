@@ -191,6 +191,11 @@ def clean_buyer(form: dict) -> dict:
     state_code = (form.get("state_code") or "").strip()
     gstin = (form.get("gstin") or "").replace(" ", "").strip().upper()
     address = short(form.get("address"), 300)
+    raw_phone = (form.get("phone") or "").strip()
+    phone = clean_phone(raw_phone)
+    if raw_phone and not phone:
+        raise FormError("Enter the mobile number with its country code if outside India, digits only, like "
+                        "9876543210 or +447700900123.")
     if not name:
         raise FormError("Enter your company's legal name.")
     if not EMAIL.match(email) or len(email) > 200:
@@ -209,7 +214,13 @@ def clean_buyer(form: dict) -> dict:
     else:
         state_code, gstin = None, None
     return {"legal_name": name, "email": email, "country": country, "state_code": state_code,
-            "gstin": gstin or None, "address": address}
+            "gstin": gstin or None, "address": address, "phone": phone}
+
+
+def clean_phone(value: str | None) -> str | None:
+    """A mobile number: 10 to 15 digits, a leading + allowed. PayU sends the customer's renewal notices to it."""
+    digits = re.sub(r"[\s().-]", "", value or "")
+    return digits if re.fullmatch(r"\+?[0-9]{10,15}", digits) else None
 
 
 # ---------------------------------------------------------------- prices and taxes

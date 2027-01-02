@@ -7,7 +7,8 @@ Several companies are scanned at the same time (TVX_SCAN_WORKERS, default 4); Mi
 separately, so they don't slow each other down. A lease in the database makes sure only one process does this,
 even when the app runs several workers or servers. Once a day it also deletes reports older than
 TVX_KEEP_REPORTS_DAYS (each company's latest report is always kept). Companies that turned server checks on have
-their servers read from Microsoft Defender about once a day.
+their servers read from Microsoft Defender about once a day. PayU subscriptions get their renewal notices and
+charges here too (Razorpay charges by itself).
 
 `python -m app.cli scan-due` does the same job from cron, for hosts that prefer that.
 """
@@ -28,6 +29,7 @@ from .scanner import can_scan, run_scan, scan_due
 log = logging.getLogger(__name__)
 
 LEASE_KEY = "scheduler_lease"
+PAYMENTS_LEASE = "payments_lease"
 LAST_RUN_KEY = "scheduler_last_run"
 PRUNED_KEY = "scheduler_pruned_at"
 WATCH_KEY = "alert_watch_at"
@@ -80,6 +82,18 @@ def tick(store: Store, collect: Callable[[str], dict], owner: str = INSTANCE,
     if servers:
         servers_watch(store, servers, paused)
     return ran
+
+
+def payments_tick(store: Store, job: Callable[[], int], owner: str = INSTANCE) -> int | None:
+    """PayU renewals (the notice, then the charge). Its own lease, so exactly one process charges at a time, and it
+    runs even while the emergency stop is on: that stops Microsoft access, not customers' billing."""
+    if not store.take_lease(PAYMENTS_LEASE, owner, LEASE_FOR):
+        return None
+    try:
+        return job()
+    except Exception:
+        log.exception("Payment renewals failed")
+        return None
 
 
 def servers_watch(store: Store, refresh: Callable[[str], str], paused: Callable[[], bool] = lambda: False,
@@ -150,10 +164,13 @@ def last_run(store: Store) -> dict | None:
 def start(store: Store, collect: Callable[[str], dict], every: int = CHECK_EVERY,
           first_wait: int = 30, paused: Callable[[], bool] = lambda: False, workers: int = 4,
           keep_reports: int = 0, alerts: Callable[[str], list[dict]] | None = None,
-          servers: Callable[[str], str] | None = None) -> threading.Thread:
+          servers: Callable[[str], str] | None = None,
+          payments: Callable[[], int] | None = None) -> threading.Thread:
     def loop() -> None:
         time.sleep(first_wait)  # let the app finish starting
         while True:
+            if payments:
+                payments_tick(store, payments)
             try:
                 tick(store, collect, paused=paused, workers=workers, keep_reports=keep_reports, alerts=alerts,
                      servers=servers)
