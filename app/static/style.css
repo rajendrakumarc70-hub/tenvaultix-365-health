@@ -748,6 +748,7 @@ details.cancel p { margin: 10px 0; }
 .plan-grid { display: grid; gap: 16px; grid-template-columns: 1fr; margin-top: 14px; }
 .billing [id] { scroll-margin-top: 90px; }
 .plan-card.featured { border: 2px solid var(--sky); }
+.plan-card.chosen { border: 2px solid var(--sky); box-shadow: 0 0 0 4px rgba(56, 152, 236, .18); }
 .plan-card h3 { font-size: 1.25rem; }
 .cycles { display: grid; gap: 12px; grid-template-columns: repeat(auto-fit, minmax(220px, 1fr)); margin-top: 12px; }
 .cycle { border: 1px solid var(--line); border-radius: 12px; padding: 14px; display: flex; flex-direction: column; gap: 6px; }

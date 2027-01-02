@@ -90,3 +90,30 @@ def test_the_console_turns_the_trial_off_and_flags_unpaid_companies(tmp_path):
         "Connected but not paid" in ada.get("/admin").text
     page = ada.post("/admin/pricing/trial", data={"csrf": token, "trial_days": "7"}, follow_redirects=True).text
     assert "New trials now last 7 days" in page and world.store.trial_days() == 7
+
+
+def test_buy_goes_to_paying_for_that_plan_even_when_already_connected(pw):
+    assert 'href="/buy/essentials"' in TestClient(pw.app).get("/").text
+    ada = pw.client(ADMIN)
+    pw.connect(ada)
+    r = ada.get("/buy/essentials", follow_redirects=False)
+    assert r.headers["location"] == "/app/billing?plan=essentials#plan-essentials"
+    page = ada.get(r.headers["location"]).text
+    assert "You chose Essentials" in page  # billing details come first
+    r = ada.post("/app/billing/details", data={
+        "csrf": csrf(ada), "legal_name": "Contoso Dental", "email": "accounts@contoso.example", "country": "IN",
+        "state_code": "29", "address": "Bengaluru", "phone": "9876543210"}, follow_redirects=False)
+    assert r.headers["location"] == "/app/billing#plan-essentials"
+    page = ada.get("/app/billing").text
+    assert 'class="card plan-card chosen" id="plan-essentials"' in page and "Your choice" in page
+    pw.subscribe(ada)
+    assert "Pay on PayU" in ada.get("/app/billing").text and "Your choice" not in ada.get("/app/billing").text
+
+
+def test_buy_before_connecting_remembers_the_plan(pw):
+    ada = pw.client(ADMIN)
+    assert ada.get("/buy/business", follow_redirects=False).headers["location"] == "/connect"
+    page = pw.connect(ada)
+    assert page.url.path == "/app/billing" and "You chose Business" in page.text
+    for wrong in ("partner", "trial", "nope"):
+        assert ada.get(f"/buy/{wrong}", follow_redirects=False).headers["location"] == "/#pricing"

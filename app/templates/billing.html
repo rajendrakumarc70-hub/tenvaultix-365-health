@@ -99,7 +99,7 @@
       <details><summary>Change billing details</summary>{% include "_billing_form.html" %}</details>
     </div>
     {% else %}
-    <div class="card"><p>Your GST invoices are made out to these details.</p>{% include "_billing_form.html" %}</div>
+    <div class="card">{% if chosen %}<p><strong>You chose {{ chosen.name }}.</strong> Fill in your billing details, then pay on the next step.</p>{% endif %}<p>Your GST invoices are made out to these details.</p>{% include "_billing_form.html" %}</div>
     {% endif %}
   </section>
 
@@ -109,7 +109,8 @@
     <p class="muted">Renews automatically by UPI AutoPay, card or net banking. Cancel any time.</p>
     <div class="plan-grid">
       {% for row in quotes %}{% set p = row.plan %}
-      <div class="card plan-card{% if p.featured %} featured{% endif %}">
+      <div class="card plan-card{% if p.featured %} featured{% endif %}{% if chosen and chosen.id == p.id %} chosen{% endif %}" id="plan-{{ p.id }}">
+        {% if chosen and chosen.id == p.id %}<span class="chip tone-info">Your choice</span>{% endif %}
         <h3>{{ p.name }}</h3>
         {% if p.max_users %}<p class="muted small">Up to {{ '{:,}'.format(p.max_users) }} staff · scans every {{ 'day' if p.scan_days == 1 else p.scan_days ~ ' days' }}</p>{% endif %}
         <div class="cycles">

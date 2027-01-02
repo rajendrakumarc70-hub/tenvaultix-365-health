@@ -374,11 +374,27 @@ def add_billing(app: FastAPI, *, store: Store, settings, render: Callable, messa
         mandate = store.payu_mandate(sub["id"]) if payu is not None else None
         return {"action": payu.pay_url, "fields": payu.checkout(mandate["checkout"])} if mandate else None
 
+    @app.get("/buy/{plan_id}")
+    def buy(request: Request, plan_id: str):
+        """The pricing page's Buy button: straight to paying for that plan. Someone not signed in or not connected
+        yet connects first (Plan and billing needs the company), and the plan they chose is kept for afterwards."""
+        chosen = next((p for p in for_sale() if p["id"] == plan_id), None)
+        if not chosen:
+            return RedirectResponse("/#pricing", status_code=303)
+        request.session["buy_plan"] = chosen["id"]
+        user, tenant, role = membership(request)
+        if not (user and tenant):
+            return RedirectResponse("/connect", status_code=303)
+        if not role:
+            return RedirectResponse("/app", status_code=303)
+        return RedirectResponse(f"/app/billing?plan={chosen['id']}#plan-{chosen['id']}", status_code=303)
+
     @app.get("/app/billing")
-    def billing(request: Request, pay: str = "", payu_txn: str = ""):
+    def billing(request: Request, pay: str = "", payu_txn: str = "", plan: str = ""):
         user, tenant, role, stop = who(request)
         if stop:
             return stop
+        chosen_plan = plan or request.session.get("buy_plan") or ""
         if payu_txn:  # back from PayU's page: say how it went, from what PayU confirmed, not from the address
             back = store.get_subscription(payu_txn[:40])
             if back and back["tenant_id"] == tenant["id"]:
@@ -419,7 +435,8 @@ def add_billing(app: FastAPI, *, store: Store, settings, render: Callable, messa
                       fmt=payments.money, seller=seller(), checkout=checkout,
                       by=NAMES.get(provider() or "", ""), current_by=NAMES["payu" if current and
                                                                          payu_api.is_payu(current["id"]) else "razorpay"],
-                      phone_needed=provider() == "payu", payu_test=payu is not None and not payu.live)
+                      phone_needed=provider() == "payu", payu_test=payu is not None and not payu.live,
+                      chosen=next((p for p in for_sale() if p["id"] == chosen_plan), None))
         if checkout:  # the one page that posts a form to another site: PayU's payment page
             from .web import SECURITY_HEADERS
             page.headers["Content-Security-Policy"] = SECURITY_HEADERS["Content-Security-Policy"].replace(
@@ -439,7 +456,8 @@ def add_billing(app: FastAPI, *, store: Store, settings, render: Callable, messa
             return RedirectResponse("/app/billing#details", status_code=303)
         await run_in_threadpool(store.save_billing_profile, tenant["id"], profile, user["email"])
         flash(request, "Billing details saved. Your invoices will show them.", "good")
-        return RedirectResponse("/app/billing#plans", status_code=303)
+        chosen = request.session.get("buy_plan")
+        return RedirectResponse(f"/app/billing#plan-{chosen}" if chosen else "/app/billing#plans", status_code=303)
 
     @app.post("/app/billing/subscribe")
     def subscribe(request: Request, csrf: str = Form(""), plan: str = Form(""), cycle: str = Form("")):
@@ -494,6 +512,7 @@ def add_billing(app: FastAPI, *, store: Store, settings, render: Callable, messa
                                 "status": sub.get("status") or "created",
                                 "short_url": sub["short_url"] if str(sub.get("short_url", "")).startswith("https://") else None},
                                user["email"])
+        request.session.pop("buy_plan", None)
         return RedirectResponse(f"/app/billing?pay={sub['id']}#pay", status_code=303)
 
     def subscribe_payu(request: Request, user: dict, tenant: dict, profile: dict, subs: list[dict], chosen: dict,
@@ -539,6 +558,7 @@ def add_billing(app: FastAPI, *, store: Store, settings, render: Callable, messa
                                 "currency": "INR", "total": q["total"], "quote": q, "buyer": profile,
                                 "status": "created"}, user["email"])
         store.add_payu_mandate(sub_id, checkout)
+        request.session.pop("buy_plan", None)
         return RedirectResponse(f"/app/billing?pay={sub_id}#pay", status_code=303)
 
     @app.post("/app/billing/check")

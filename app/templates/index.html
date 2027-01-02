@@ -117,7 +117,8 @@
           {% for f in p.features %}{% if f.lower().startswith('soon:') %}<li class="soon">{{ f[5:].strip() }} (coming soon)</li>{% else %}<li>{{ f }}</li>{% endif %}{% endfor %}
         </ul>
         {% if p.cta == 'contact' %}<a class="btn btn-ghost" href="{{ settings.booking_url or ('mailto:' ~ settings.contact_email if settings.contact_email else '/connect') }}">Talk to us</a>
-        {% else %}<a class="btn btn-primary" href="/connect">{{ 'Start free trial' if trial_days else 'Buy ' ~ p.name }}</a>{% endif %}
+        {% elif trial_days %}<a class="btn btn-primary" href="/connect">Start free trial</a>
+        {% else %}<a class="btn btn-primary" href="/buy/{{ p.id }}">Buy {{ p.name }}</a>{% endif %}
       </div>
       {% endfor %}
     </div>
