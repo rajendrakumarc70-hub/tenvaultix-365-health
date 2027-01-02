@@ -38,8 +38,9 @@ def seller_of(store: Store) -> dict:
 
 
 def apply_charge(store: Store, record: Callable, sub: dict, payment: dict, period_start, period_end,
-                 by: str = "Razorpay") -> tuple[dict | None, bool]:
-    """A successful charge on a subscription: an invoice, and the licence extended. Safe to call twice."""
+                 by: str = "Razorpay", test: bool = False) -> tuple[dict | None, bool]:
+    """A successful charge on a subscription: an invoice, and the licence extended. Safe to call twice. `test` is a
+    payment in the payment company's test mode: its invoice is numbered in the separate TEST series."""
     if payment.get("status") != "captured":
         return None, False
     if int(payment.get("amount") or 0) != sub["total"] or (payment.get("currency") or "") != sub["currency"]:
@@ -61,12 +62,12 @@ def apply_charge(store: Store, record: Callable, sub: dict, payment: dict, perio
     monthly = round(q["base"] / q["period_months"] / 100, 2) if q["currency"] == "INR" else None
     licence = {"plan": sub["plan"], "status": "active", "paid_until": until, "cycle": sub["cycle"],
                "price_inr": monthly}
-    summary = (f"Paid {payments.money(sub['total'], sub['currency'])} online ({payment.get('id')}), "
-               f"invoice {{number}}: {q['plan_name']}, {payments.CYCLES[sub['cycle']].lower()}, "
-               f"valid until {until}")
+    summary = (f"{'Test payment, no real money' if test else 'Paid'} {payments.money(sub['total'], sub['currency'])} "
+               f"online ({payment.get('id')}), invoice {{number}}: {q['plan_name']}, "
+               f"{payments.CYCLES[sub['cycle']].lower()}, valid until {until}")
     issued = datetime.now(payments.IST).date()
     return store.record_charge(sub, payment["id"], data, current.get("invoice_prefix") or "TVX", issued,
-                               licence, summary, by=by)
+                               licence, summary, by=by, test=test)
 
 
 # ---------------------------------------------------------------- PayU
@@ -93,7 +94,8 @@ def _payment(row: dict, txnid: str, mode: str | None) -> dict:
             "currency": "INR", "status": "captured", "method": (row.get("mode") or mode or "").lower() or None}
 
 
-def payu_paid(store: Store, record: Callable, sub: dict, mandate: dict, row: dict, txnid: str) -> bool:
+def payu_paid(store: Store, record: Callable, sub: dict, mandate: dict, row: dict, txnid: str,
+              test: bool = False) -> bool:
     """A charge PayU confirmed as paid (the first payment when the mandate has no charges yet): the invoice, the
     licence, and the next renewal date. Safe to call twice for the same charge."""
     first = mandate["charges"] == 0
@@ -102,7 +104,7 @@ def payu_paid(store: Store, record: Callable, sub: dict, mandate: dict, row: dic
     end = add_months(start, months)
     mode = str(row.get("mode") or "").upper() or None
     payment = _payment(row, txnid, mode)
-    apply_charge(store, record, sub, payment, _unix(start), _unix(end), by="PayU")
+    apply_charge(store, record, sub, payment, _unix(start), _unix(end), by="PayU", test=test)
     authpayuid = str(row.get("mihpayid") or "").strip() or None
     if not store.payu_paid(sub["id"], mandate["charges"], authpayuid if first else None, mode, end.isoformat()):
         return False  # someone else recorded it a moment ago
@@ -138,7 +140,7 @@ def payu_confirm(store: Store, record: Callable, client: payu_api.PayU, sub: dic
                    f"PayU {row.get('mihpayid')} on {sub['id']}: {row.get('amt')}, expected "
                    f"{payu_api.amount_text(sub['total'])}. Licence not extended; check it in PayU.", sub["tenant_id"])
             return "failed"
-        payu_paid(store, record, sub, mandate, row, sub["id"])
+        payu_paid(store, record, sub, mandate, row, sub["id"], test=not client.live)
     return result
 
 
@@ -148,7 +150,7 @@ def payu_settle(store: Store, record: Callable, client: payu_api.PayU, sub: dict
     row = client.verify(txnid)
     result = payu_api.outcome(row) if row else "pending"
     if result == "paid":  # a wrong amount is recorded as a problem, but the renewal still counts as done
-        payu_paid(store, record, sub, mandate, row, txnid)
+        payu_paid(store, record, sub, mandate, row, txnid, test=not client.live)
     elif result == "failed":
         reason = str((row or {}).get("field9") or (row or {}).get("error_Message") or "declined")[:200]
         store.update_payu_mandate(sub["id"], charge_state="failed", last_error=reason)
@@ -332,7 +334,8 @@ def add_billing(app: FastAPI, *, store: Store, settings, render: Callable, messa
         return user, tenant
 
     def charged(sub: dict, payment: dict, period_start, period_end) -> tuple[dict | None, bool]:
-        return apply_charge(store, record, sub, payment, period_start, period_end)
+        return apply_charge(store, record, sub, payment, period_start, period_end,
+                            test=settings.razorpay_key_id.startswith("rzp_test_"))
 
     def sync_payu(sub: dict) -> int:
         """Ask PayU about a subscription's first payment or its latest renewal. Returns 1 if a charge was new."""

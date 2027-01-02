@@ -6,7 +6,7 @@ from datetime import date, datetime, timedelta
 
 import pytest
 
-from app import payments
+from app import billing, payments
 from app.db import Store
 from app.licensing import FormError
 from app.web import create_app
@@ -144,12 +144,12 @@ def test_financial_years_and_invoice_numbers():
 # ---------------------------------------------------------------- the billing pages
 
 class PayWorld(World):
-    def __init__(self, tmp_path, razorpay="fake", seller=True, webhook_secret=WEBHOOK_SECRET):
+    def __init__(self, tmp_path, razorpay="fake", seller=True, webhook_secret=WEBHOOK_SECRET, key_id="rzp_live_abc"):
         super().__init__(tmp_path)
         self.rzp = FakeRazorpay() if razorpay == "fake" else None
         if seller:
             self.store.set_option("billing.seller", json.dumps(SELLER))
-        keys = {"razorpay_key_id": "rzp_test_abc", "razorpay_key_secret": "key-secret"} if self.rzp else {}
+        keys = {"razorpay_key_id": key_id, "razorpay_key_secret": "key-secret"} if self.rzp else {}
         settings = make_settings(ops_emails=("ada@contoso.example",), ops_tenant_id=TENANT,
                                  razorpay_webhook_secret=webhook_secret, **keys)
         self.app = create_app(settings=settings, store=self.store, graph_factory=lambda tid: FakeGraph(self.routes),
@@ -340,7 +340,7 @@ def test_console_billing_settings_and_invoices(pw):
     pw.subscribe(ada)
     pw.webhook(ada, "subscription.charged", "sub_1", charge("pay_1"), event_id="evt_1")
     page = ada.get("/admin/billing").text
-    assert "Set-up" in page and "test mode" in page and "http://testserver/webhooks/razorpay" in page
+    assert "Set-up" in page and "test mode" not in page and "http://testserver/webhooks/razorpay" in page
     assert "Contoso Dental Pvt Ltd" in page and "pay_1" in page
     token = re.search(r'name="csrf" value="([^"]+)"', page).group(1)
     bad = ada.post("/admin/billing", data={**SELLER, "csrf": token, "gstin": SELLER_GSTIN[:-1] + ("A" if SELLER_GSTIN[-1] != "A" else "B")},
@@ -384,3 +384,29 @@ def test_a_plan_name_with_braces_still_records_the_payment(pw):
     assert pw.store.get_tenant(TENANT)["licence_status"] == "active"
     assert any(f"invoice {inv['number']}: Essentials {{2027 offer}}" in e["summary"]
                for e in pw.store.licence_events(TENANT))
+
+
+def test_test_mode_payments_get_their_own_invoice_series(tmp_path):
+    """A payment made with test keys must not use up a number in the real GST series."""
+    tw = PayWorld(tmp_path, key_id="rzp_test_abc")
+    ada = tw.owner()
+    tw.details(ada)
+    tw.subscribe(ada)
+    assert "test mode" in ada.get("/admin/billing").text
+    tw.webhook(ada, "subscription.charged", "sub_1", charge("pay_1"), event_id="evt_1")
+    fy = payments.financial_year(datetime.now(payments.IST).date())
+    [test_inv] = tw.store.list_invoices(TENANT)
+    assert test_inv["number"] == f"TEST/{fy}/00001" and test_inv["data"]["test"] is True
+    page = ada.get(f"/app/billing/invoices/{test_inv['id']}").text
+    assert "Test invoice" in page and "not a tax invoice" in page and "Tax invoice" not in page
+    assert any("Test payment, no real money" in e["summary"] for e in tw.store.licence_events(TENANT))
+
+    # a real charge afterwards starts the real series at 00001, and further tests carry on their own count
+    sub = tw.store.get_subscription("sub_1")
+    start = int(datetime(2027, 2, 1, 10).timestamp())
+    real, new = billing.apply_charge(tw.store, lambda *a: None, sub, charge("pay_2"), start, start + 28 * 86400)
+    assert new and real["number"] == f"TVX/{fy}/00001" and "test" not in real["data"]
+    again, _ = billing.apply_charge(tw.store, lambda *a: None, sub, charge("pay_3"), start, start + 28 * 86400,
+                                    test=True)
+    assert again["number"] == f"TEST/{fy}/00002"
+    assert "Tax invoice" in ada.get(f"/app/billing/invoices/{real['id']}").text

@@ -28,8 +28,8 @@ def ist(day: date, hour: int, minute: int = 0) -> datetime:
 class FakePayU(payu_api.PayU):
     """The real request building and hashing, with PayU's answers made up here."""
 
-    def __init__(self):
-        super().__init__("tstKey", "tstSalt", live=False)
+    def __init__(self, live: bool = False):
+        super().__init__("tstKey", "tstSalt", live=live)
         self.calls: list[tuple[str, object]] = []
         self.txns: dict[str, dict] = {}
         self.charge_status = "captured"
@@ -73,9 +73,9 @@ class FakePayU(payu_api.PayU):
 
 
 class PayUWorld(World):
-    def __init__(self, tmp_path, **overrides):
+    def __init__(self, tmp_path, live=False, **overrides):
         super().__init__(tmp_path)
-        self.payu = FakePayU()
+        self.payu = FakePayU(live)
         self.store.set_option("billing.seller", json.dumps(SELLER))
         settings = make_settings(ops_emails=("ada@contoso.example",), ops_tenant_id=TENANT, payu_key="tstKey",
                                  payu_salt="tstSalt", scheduler=True, **overrides)
@@ -453,3 +453,22 @@ def test_the_console_explains_the_payu_set_up(pw):
     page = ada.get("/admin/billing").text
     assert "PayU merchant key and salt" in page and "PayU Subscriptions" in page
     assert "http://testserver/webhooks/payu" in page and "test mode" in page
+
+
+def test_payu_test_mode_uses_the_test_invoice_series(tmp_path):
+    fy = payments.financial_year(datetime.now(IST).date())
+    test_world = PayUWorld(tmp_path / "test")
+    test_world.paid_subscription()
+    [inv] = test_world.store.list_invoices(TENANT)
+    assert inv["number"] == f"TEST/{fy}/00001" and inv["data"]["test"] is True
+
+    live_world = PayUWorld(tmp_path / "live", live=True)
+    ada = live_world.owner()
+    live_world.details(ada)
+    page = live_world.subscribe(ada).text
+    assert 'action="https://secure.payu.in/_payment"' in page and "PayU test mode" not in page
+    sub = live_world.sub()
+    live_world.payu.pay(sub["id"])
+    live_world.back_from_payu(sub["id"])
+    [inv] = live_world.store.list_invoices(TENANT)
+    assert inv["number"] == f"TVX/{fy}/00001" and "test" not in inv["data"]

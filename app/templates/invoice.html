@@ -9,10 +9,11 @@
     <button class="btn btn-primary btn-sm" type="button" data-print>Print or save as PDF</button>
   </div>
   <article class="card invoice">
+    {% if d.test %}<p class="inv-test">Test payment: no real money moved. This is not a tax invoice and is not part of the GST invoice series.</p>{% endif %}
     <header class="inv-head">
       <div>
-        <h1>{{ 'Tax invoice (export of services)' if d.export else 'Tax invoice' }}</h1>
-        <p class="muted">Original for recipient</p>
+        <h1>{{ 'Test invoice' if d.test else 'Tax invoice (export of services)' if d.export else 'Tax invoice' }}</h1>
+        <p class="muted">{{ 'For testing only' if d.test else 'Original for recipient' }}</p>
       </div>
       <dl class="inv-meta">
         <div><dt>Invoice no.</dt><dd>{{ d.number }}</dd></div>
@@ -45,7 +46,7 @@
       </tfoot>
     </table>
     {% if d.export_note %}<p class="export-note">{{ d.export_note }}{% if s.lut %} LUT: {{ s.lut }}.{% endif %}</p>{% endif %}
-    <p class="paid">Paid in full online through {{ 'PayU' if (d.subscription_id or '').startswith('payu') else 'Razorpay' }}{% if d.method %} ({{ d.method|upper }}){% endif %}. Payment {{ d.payment_id }}, subscription {{ d.subscription_id }}.</p>
+    <p class="paid">Paid in full online through {{ 'PayU' if (d.subscription_id or '').startswith('payu') else 'Razorpay' }}{% if d.method %} ({{ d.method|upper }}){% endif %}{% if d.test %}, in test mode{% endif %}. Payment {{ d.payment_id }}, subscription {{ d.subscription_id }}.</p>
     <footer class="inv-foot">
       <p class="muted small">This is a computer-generated invoice.</p>
       <p class="sign">For {{ s.legal_name }}<br><span class="muted small">Authorised signatory</span></p>

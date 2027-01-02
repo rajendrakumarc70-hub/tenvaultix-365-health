@@ -887,10 +887,14 @@ class Store:
         return {**row, "data": json.loads(row["data"])} if row else None
 
     def record_charge(self, sub: dict, payment_id: str, data: dict, prefix: str, issued_on, licence: dict,
-                      summary: str, by: str = "Razorpay") -> tuple[dict, bool]:
+                      summary: str, by: str = "Razorpay", test: bool = False) -> tuple[dict, bool]:
         """One successful charge: the next invoice number in the financial year's series, and the licence extended,
-        in one transaction. A charge seen before returns its invoice and False."""
+        in one transaction. A charge seen before returns its invoice and False. A test-mode payment (no real money)
+        gets a TEST/26-27/00001 number from a series of its own, so the real GST series has no gaps or fakes."""
         fy = payments.financial_year(issued_on)
+        series = f"T{fy}" if test else fy  # the fy column holds the series the number counts in
+        if test:
+            prefix, data = "TEST", {**data, "test": True}
         with self._conn() as db:
             if self.postgres:
                 db.execute("SELECT pg_advisory_xact_lock(724002)")  # two charges at once still get different numbers
@@ -899,12 +903,12 @@ class Store:
             existing = db.one("SELECT * FROM invoices WHERE payment_id = ?", (payment_id,))
             if existing:
                 return self._invoice(existing), False
-            seq = db.one("SELECT COALESCE(MAX(seq), 0) + 1 AS n FROM invoices WHERE fy = ?", (fy,))["n"]
+            seq = db.one("SELECT COALESCE(MAX(seq), 0) + 1 AS n FROM invoices WHERE fy = ?", (series,))["n"]
             number = payments.invoice_number(prefix, fy, seq)
             data = {**data, "number": number, "date": issued_on.isoformat()}
             db.execute("INSERT INTO invoices (number, fy, seq, tenant_id, payment_id, subscription_id, issued_at, "
                        "currency, total, data) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
-                       (number, fy, seq, sub["tenant_id"], payment_id, sub["id"], _iso(utcnow()), data["currency"],
+                       (number, series, seq, sub["tenant_id"], payment_id, sub["id"], _iso(utcnow()), data["currency"],
                         data["paid"] or data["total"], json.dumps(data)))
             # replace, not format(): the summary holds the plan's name, which the team can type braces into
             self._save_licence(db, sub["tenant_id"], licence, by, summary.replace("{number}", number))
