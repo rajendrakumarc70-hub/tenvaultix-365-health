@@ -17,7 +17,7 @@
       </form>
       <div class="hero-links">
         <a href="/demo">See a sample report →</a>
-        <a href="/connect">Connect Microsoft 365: {{ trial_days }} days free →</a>
+        <a href="/connect">{% if trial_days %}Connect Microsoft 365: {{ trial_days }} days free →{% else %}Get your full Microsoft 365 report →{% endif %}</a>
       </div>
       <ul class="trust">
         <li>Read-only access</li>
@@ -78,7 +78,7 @@
         <h2>Why every week, not once?</h2>
         <p>Your tenant keeps changing: people join and leave, someone gets admin rights, a license is bought and forgotten. After a phishing attack, the attacker quietly adds a forwarding rule. A one-time audit misses all of that.</p>
       </div>
-      <a class="btn btn-sky" href="/connect">Start free trial</a>
+      <a class="btn btn-sky" href="/connect">{{ 'Start free trial' if trial_days else 'Get started' }}</a>
     </div>
   </div>
 </section>
@@ -87,7 +87,7 @@
   <div class="wrap">
     <div class="section-head">
       <h2>Simple pricing per company</h2>
-      <p>One price for your whole Microsoft 365, not per user. Every paid plan starts with a {{ trial_days }}-day free trial.</p>
+      <p>One price for your whole Microsoft 365, not per user. {% if trial_days %}Every paid plan starts with a {{ trial_days }}-day free trial.{% else %}Pay monthly or yearly by UPI, card or net banking, and cancel any time.{% endif %}</p>
     </div>
     <div class="plans">
       <div class="card plan">
@@ -117,7 +117,7 @@
           {% for f in p.features %}{% if f.lower().startswith('soon:') %}<li class="soon">{{ f[5:].strip() }} (coming soon)</li>{% else %}<li>{{ f }}</li>{% endif %}{% endfor %}
         </ul>
         {% if p.cta == 'contact' %}<a class="btn btn-ghost" href="{{ settings.booking_url or ('mailto:' ~ settings.contact_email if settings.contact_email else '/connect') }}">Talk to us</a>
-        {% else %}<a class="btn btn-primary" href="/connect">Start free trial</a>{% endif %}
+        {% else %}<a class="btn btn-primary" href="/connect">{{ 'Start free trial' if trial_days else 'Buy ' ~ p.name }}</a>{% endif %}
       </div>
       {% endfor %}
     </div>
@@ -142,10 +142,10 @@
     <div class="cta-card">
       <div>
         <h3>See where you stand in two minutes</h3>
-        <p>Connect your Microsoft 365 and get your first full report today. The first {{ trial_days }} days are free.</p>
+        <p>Connect your Microsoft 365 and get your first full report today.{% if trial_days %} The first {{ trial_days }} days are free.{% else %} Choose your plan after connecting; the report starts as soon as you've paid.{% endif %}</p>
       </div>
       <div class="btn-row">
-        <a class="btn btn-sky" href="/connect">Start free trial</a>
+        <a class="btn btn-sky" href="/connect">{{ 'Start free trial' if trial_days else 'Get started' }}</a>
         <a class="btn btn-light" href="/demo">Sample report</a>
       </div>
     </div>

@@ -103,6 +103,8 @@ def add_console(app: FastAPI, *, store: Store, settings, render: Callable, messa
             reasons.append("Licence ended; scans paused")
         elif st["key"] == "trial_ended":
             reasons.append("Trial ended; offer a plan")
+        elif st["key"] == "unpaid":
+            reasons.append("Connected but not paid; offer a plan")
         elif st["key"] == "suspended":
             reasons.append("Suspended; scans paused")
         elif st["key"] == "trial" and st["days_left"] is not None and st["days_left"] <= 3:
@@ -648,15 +650,20 @@ def add_console(app: FastAPI, *, store: Store, settings, render: Callable, messa
         if not user:
             return RedirectResponse("/admin", status_code=303)
         try:
-            days = licensing.whole(trial_days, "Trial length", 1, 90)
+            days = licensing.whole(trial_days or "0", "Trial length", 0, 90)
         except FormError as exc:
             flash(request, str(exc), "error")
         else:
+            days = days or 0
+            store.set_option("trial_days", str(days))
             if days:
-                store.set_option("trial_days", str(days))
                 audit(request, user["email"], "pricing.trial", f"Free trial length set to {days} days")
                 flash(request, f"New trials now last {days} days. Trials already running keep their end date.",
                       "good")
+            else:
+                audit(request, user["email"], "pricing.trial", "Free trial turned off: customers pay first")
+                flash(request, "Free trial off. Companies that connect now pay before their first report. "
+                      "Trials already running keep their end date.", "good")
         return RedirectResponse("/admin/pricing#trial", status_code=303)
 
     @app.post("/admin/pricing/{plan_id}")

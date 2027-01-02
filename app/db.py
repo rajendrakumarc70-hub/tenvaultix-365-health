@@ -544,11 +544,13 @@ class Store:
     # ---------------------------------------------------------------- tenants
 
     def create_tenant(self, tenant_id: str, name: str | None, owner_email: str) -> None:
-        """A company connects. A licence the Tenvaultix team set up beforehand applies; otherwise a free trial."""
+        """A company connects. A licence the Tenvaultix team set up beforehand applies; otherwise the free trial, if
+        one is on. With no trial the company is "not paid yet" until it buys a plan."""
         now = utcnow()
         account = self.get_account(tenant_id)
         plan = (account or {}).get("plan") or "trial"
-        trial_ends = _iso(now + timedelta(days=self.trial_days())) if plan == "trial" else None
+        days = self.trial_days()
+        trial_ends = _iso(now + timedelta(days=days)) if plan == "trial" and days > 0 else None
         with self._conn() as db:
             db.execute(
                 "INSERT INTO tenants (id, name, plan, trial_ends, connected_at, connected_by) VALUES (?, ?, ?, ?, ?, ?)",

@@ -2,7 +2,9 @@
 
 The Tenvaultix team manages licences and prices in the console (/admin). A customer record can be created before the
 company connects (from its domain), so a sale can be set up first; when the company connects, its licence applies
-instead of a free trial. Reports always stay visible; an expired or suspended licence only pauses new scans.
+instead of a free trial. With the trial off (0 days, the default) a company that connects without a licence is
+"not paid yet": no scans until it buys a plan. Reports always stay visible; an expired or suspended licence only
+pauses new scans.
 """
 from __future__ import annotations
 
@@ -11,10 +13,10 @@ import re
 from datetime import date, datetime, timezone
 
 EXPIRING_DAYS = 7
-DEFAULT_TRIAL_DAYS = 14
+DEFAULT_TRIAL_DAYS = 0  # no free trial: customers pay before their first report (the console can turn one on)
 PLAN_ID = re.compile(r"^[a-z][a-z0-9-]{1,23}$")
 CYCLES = {"monthly": "Monthly", "yearly": "Yearly"}
-CTAS = {"trial": "Start free trial", "contact": "Talk to us"}
+CTAS = {"trial": "Get started (free trial if one is on)", "contact": "Talk to us"}
 
 # Prices and plan details the site starts with. After the first start they live in the database and are changed
 # in the console (Pricing); these are only used to fill an empty database.
@@ -38,6 +40,7 @@ DEFAULT_PLANS = [
 
 STATES = {  # key: (label, tone used for the chip colour)
     "trial": ("Free trial", "info"),
+    "unpaid": ("Not paid yet", "warn"),
     "active": ("Active", "good"),
     "expiring": ("Expiring soon", "warn"),
     "expired": ("Expired", "bad"),
@@ -69,6 +72,8 @@ def state(record: dict, on: date | None = None) -> dict:
     days_left = (ends - on).days if ends else None
     if record.get("licence_status") == "suspended":
         key = "suspended"
+    elif plan == "trial" and not ends:  # connected while there was no free trial: nothing paid yet
+        key = "unpaid"
     elif ends and ends < on:
         key = "trial_ended" if plan == "trial" else "expired"
     elif plan == "trial":
@@ -81,6 +86,13 @@ def state(record: dict, on: date | None = None) -> dict:
     return {"key": key, "label": label, "tone": tone, "plan": plan, "ends": ends,
             "days_left": max(0, days_left) if days_left is not None else None,
             "can_scan": key in ("trial", "active", "expiring")}
+
+
+def plan_label(record: dict, plan: dict | None) -> str:
+    """The plan's name as customers see it: "No plan yet" for a company that connected without a trial or licence."""
+    if state(record)["key"] == "unpaid":
+        return "No plan yet"
+    return (plan or {}).get("name") or record.get("plan") or "trial"
 
 
 def monthly_value(record: dict, plan: dict | None) -> float:

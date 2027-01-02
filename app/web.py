@@ -322,6 +322,7 @@ def create_app(settings: Settings | None = None, store: Store | None = None,
         base = {
             "settings": settings, "user": session.get("user"), "csrf": session["csrf"],
             "flash": session.pop("flash", []), "year": utcnow().year, "emergency": stopped(),
+            "trial_days": store.trial_days(),
         }
         return templates.TemplateResponse(request, name, {**base, **context}, status_code=status_code)
 
@@ -635,6 +636,10 @@ def create_app(settings: Settings | None = None, store: Store | None = None,
         request.session.pop("pending_tenant", None)
         request.session.pop("connect_tries", None)
         store.create_tenant(tenant_id, None, user["email"])
+        if not can_scan(store.get_tenant(tenant_id)):  # no free trial: the first report comes once they've paid
+            flash(request, "Connected. Choose a plan and pay: your first full report starts straight after.", "good")
+            return RedirectResponse("/app/billing" if razorpay is not None or payu is not None else "/app",
+                                    status_code=303)
         scan_id = store.start_scan(tenant_id)
         background.add_task(run_scan, store, tenant_id, collect_tenant, scan_id)
         flash(request, "Connected. Your first health check is running and usually takes a minute or two.", "good")
@@ -680,7 +685,7 @@ def create_app(settings: Settings | None = None, store: Store | None = None,
     # ------------------------------------------------------------ signed-in app
 
     @app.get("/app")
-    def dashboard(request: Request):
+    def dashboard(request: Request, background: BackgroundTasks):
         user, tenant, role = membership(request)
         if not user:
             return RedirectResponse("/login?next=/app", status_code=303)
@@ -693,8 +698,13 @@ def create_app(settings: Settings | None = None, store: Store | None = None,
                            actions=[("Sign out", "/logout")])
         latest = store.latest_scan(tenant["id"])
         running = store.running_scan(tenant["id"])
-        summary = summarize(latest["results"]) if latest else None
         scans = store.list_scans(tenant["id"])
+        if not scans and not running and can_scan(tenant) and not stopped():
+            # paid (or a licence was set up) but never scanned: start the first report now, not at the next check
+            scan_id = store.start_scan(tenant["id"])
+            background.add_task(run_scan, store, tenant["id"], collect_tenant, scan_id)
+            running = store.running_scan(tenant["id"])
+        summary = summarize(latest["results"]) if latest else None
         return render(request, "dashboard.html", tenant=tenant, role=role, latest=latest, summary=summary,
                       health=connection_health(tenant, latest, scans), costs=store.get_costs(tenant["id"]),
                       running=running, scans=scans, members=store.list_members(tenant["id"]),
@@ -1013,7 +1023,7 @@ def create_app(settings: Settings | None = None, store: Store | None = None,
         plan = store.get_plan(tenant["plan"]) or {}
         users = licensing.staff_count(latest.get("meta")) if latest else None
         seats = licensing.seat_limit(tenant, plan)
-        return {**licensing.state(tenant), "plan_name": plan.get("name", tenant["plan"]), "users": users,
+        return {**licensing.state(tenant), "plan_name": licensing.plan_label(tenant, plan), "users": users,
                 "seats": seats, "over_seats": bool(users and seats and users > seats)}
 
     def connection_health(tenant: dict, latest: dict | None, scans: list[dict]) -> dict:
@@ -1051,9 +1061,19 @@ def create_app(settings: Settings | None = None, store: Store | None = None,
             flash(request, "Scans are paused for maintenance. Your reports are still here; please try again later.",
                   "warn")
         elif not can_scan(tenant):
-            ended = {"suspended": "Your account is paused.", "expired": "Your licence has ended."}
-            flash(request, ended.get(licensing.state(tenant)["key"], "Your free trial has ended.")
-                  + " Contact Tenvaultix to keep scanning.", "warn")
+            key = licensing.state(tenant)["key"]
+            billing_on = razorpay is not None or payu is not None
+            if key == "suspended":
+                flash(request, "Your account is paused. Contact Tenvaultix to keep scanning.", "warn")
+            elif billing_on:
+                flash(request, {"unpaid": "Choose a plan first: your first report starts as soon as you've paid.",
+                                "expired": "Your licence has ended. Renew it on Plan and billing to keep scanning."}
+                      .get(key, "Your free trial has ended. Choose a plan on Plan and billing to keep scanning."),
+                      "warn")
+            else:
+                ended = {"expired": "Your licence has ended.", "unpaid": "Your company doesn't have a plan yet."}
+                flash(request, ended.get(key, "Your free trial has ended.") + " Contact Tenvaultix to keep scanning.",
+                      "warn")
         elif store.running_scan(tenant["id"]):
             flash(request, "A scan is already running.")
         else:

@@ -36,3 +36,12 @@ if PG_URL:
         with psycopg.connect(PG_URL, autocommit=True) as conn:
             for schema in _schemas:
                 conn.execute(f'DROP SCHEMA IF EXISTS "{schema}" CASCADE')
+
+
+@pytest.fixture(autouse=True)
+def _free_trial_on(monkeypatch):
+    """Most tests connect a company and expect its first scan at once, as with a free trial. The live default is no
+    trial (pay first); tests of that set `trial_days` to 0 themselves."""
+    from app import licensing
+
+    monkeypatch.setattr(licensing, "DEFAULT_TRIAL_DAYS", 14)

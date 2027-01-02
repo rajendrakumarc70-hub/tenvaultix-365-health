@@ -60,12 +60,13 @@
   </form>
   <form class="panel" id="trial" method="post" action="/admin/pricing/trial">
     <input type="hidden" name="csrf" value="{{ csrf }}">
-    <header class="panel-head"><h2>Free trial length</h2></header>
+    <header class="panel-head"><h2>Free trial</h2></header>
     <div class="pad">
+      <p class="small muted">{% if trial_days %}On: companies that connect get {{ trial_days }} days free.{% else %}Off: companies that connect choose and pay for a plan before their first report.{% endif %} Set 0 to turn it off.</p>
       <div class="form-grid">
-        <label class="field"><span>Days</span><input type="number" name="trial_days" min="1" max="90" value="{{ trial_days }}"></label>
+        <label class="field"><span>Days (0 = no free trial)</span><input type="number" name="trial_days" min="0" max="90" value="{{ trial_days }}"></label>
       </div>
-      <div class="btn-row form-actions"><button class="btn btn-primary btn-sm" type="submit">Save</button><span class="small muted">For new trials. Running trials keep their end date.</span></div>
+      <div class="btn-row form-actions"><button class="btn btn-primary btn-sm" type="submit">Save</button><span class="small muted">For companies that connect from now on. Running trials keep their end date.</span></div>
     </div>
   </form>
 </div>

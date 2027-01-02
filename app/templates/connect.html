@@ -3,7 +3,7 @@
 {% block content %}
 <section class="page-head on-dark">
   <div class="wrap">
-    <span class="eyebrow">14-day free trial</span>
+    <span class="eyebrow">{% if trial_days %}{{ trial_days }}-day free trial{% else %}Get started{% endif %}</span>
     <h1>Connect your Microsoft 365</h1>
     <p class="sub">Two minutes. Read-only. You can disconnect any time.</p>
   </div>
@@ -20,7 +20,8 @@
     <div class="grid grid-3">
       <div class="card"><div class="step-num">1</div><h3>Sign in</h3><p class="muted">Use your work Microsoft account.</p></div>
       <div class="card"><div class="step-num">2</div><h3>Approve</h3><p class="muted">A Global Administrator approves read-only access on Microsoft's own screen.</p></div>
-      <div class="card"><div class="step-num">3</div><h3>Get your report</h3><p class="muted">Your first scan starts straight away.</p></div>
+      {% if trial_days %}<div class="card"><div class="step-num">3</div><h3>Get your report</h3><p class="muted">Your first scan starts straight away.</p></div>
+      {% else %}<div class="card"><div class="step-num">3</div><h3>Choose a plan</h3><p class="muted">Pay by UPI, card or net banking. Your first scan starts as soon as you've paid.</p></div>{% endif %}
     </div>
   </section>
 

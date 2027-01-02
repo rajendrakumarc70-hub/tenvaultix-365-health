@@ -412,7 +412,7 @@ def add_billing(app: FastAPI, *, store: Store, settings, render: Callable, messa
         current = live(subs)
         plan = store.get_plan(tenant["plan"]) or {}
         page = render(request, "billing.html", tenant=tenant, role=role, owner=role == "owner", ready=ready(),
-                      licence={**licensing.state(tenant), "plan_name": plan.get("name", tenant["plan"])},
+                      licence={**licensing.state(tenant), "plan_name": licensing.plan_label(tenant, plan)},
                       profile=profile, prefill=prefill, quotes=quotes, current=current, waiting=waiting,
                       highlight=pay, subs=subs, invoices=store.list_invoices(tenant["id"]),
                       states=payments.STATES, countries=payments.COUNTRIES, cycles=payments.CYCLES,

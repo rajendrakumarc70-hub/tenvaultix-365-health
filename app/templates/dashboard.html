@@ -45,7 +45,12 @@
   {% if emergency %}
   <div class="banner warn"><p><strong>Scans and changes are paused for maintenance.</strong> Your reports are still here. We'll resume as soon as we can.</p></div>
   {% endif %}
-  {% if licence.key == 'trial_ended' %}
+  {% if licence.key == 'unpaid' %}
+  <div class="banner warn">
+    <p><strong>One step left: choose a plan.</strong> Your Microsoft 365 is connected. As soon as you've paid, your first full report starts.</p>
+    <a class="btn btn-primary btn-sm" href="{% if billing_on %}/app/billing{% else %}{{ settings.booking_url or ('mailto:' ~ settings.contact_email if settings.contact_email else '/#pricing') }}{% endif %}">Choose a plan</a>
+  </div>
+  {% elif licence.key == 'trial_ended' %}
   <div class="banner warn">
     <p><strong>Your free trial has ended.</strong> Your reports are still here. Choose a plan to keep scanning every week.</p>
     <a class="btn btn-primary btn-sm" href="{% if billing_on %}/app/billing{% else %}{{ settings.booking_url or ('mailto:' ~ settings.contact_email if settings.contact_email else '/#pricing') }}{% endif %}">Choose a plan</a>
@@ -82,6 +87,8 @@
       <h3>No finished scans yet</h3>
       {% if scans and scans[0].status == 'failed' %}
       <p>The last scan didn't finish: {{ scans[0].error }}</p>
+      {% elif licence.key == 'unpaid' %}
+      <p>Your first report starts as soon as you've paid for a plan. Until then, the <a href="/demo">sample report</a> shows what you'll get.</p>
       {% else %}
       <p>Press "Run scan now" to create your first report.</p>
       {% endif %}
