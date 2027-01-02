@@ -153,7 +153,7 @@ Render runs the app straight from the `Dockerfile`, no other files needed:
    For online payments add `TVX_RAZORPAY_KEY_ID`, `TVX_RAZORPAY_KEY_SECRET` (Razorpay Dashboard, Account & Settings,
    API keys; start with the `rzp_test_` test keys) and `TVX_RAZORPAY_WEBHOOK_SECRET` (the secret you choose when adding
    the webhook `https://YOUR-SITE/webhooks/razorpay` with the subscription events), then fill in console, Billing.
-   To use PayU instead, add `TVX_PAYU_KEY` and `TVX_PAYU_SALT` (PayU Dashboard, Developers, API keys: the merchant
+   To use PayU instead, add `TVX_PAYU_KEY` and `TVX_PAYU_SALT` (PayU Dashboard, Developer, API Details: the merchant
    key and salt) and ask PayU to switch on Subscriptions for the account. Test keys use PayU's test system; set
    `TVX_PAYU_ENV=live` with the live key and salt for real payments. The webhook `https://YOUR-SITE/webhooks/payu` is
    optional. PayU renewals are charged by the scheduler, so keep `TVX_SCHEDULER=on` (or run `scan-due` hourly).

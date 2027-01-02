@@ -66,8 +66,8 @@ class Settings:
     razorpay_key_id: str = ""  # TVX_RAZORPAY_KEY_ID: online payments (Razorpay Dashboard > Account & Settings > API keys)
     razorpay_key_secret: str = ""  # TVX_RAZORPAY_KEY_SECRET
     razorpay_webhook_secret: str = ""  # TVX_RAZORPAY_WEBHOOK_SECRET: the secret typed when adding the webhook
-    payu_key: str = ""  # TVX_PAYU_KEY: PayU merchant key (PayU Dashboard > Developers > API keys), for PayU payments
-    payu_salt: str = ""  # TVX_PAYU_SALT: the merchant salt that goes with it (use the version 2 salt)
+    payu_key: str = ""  # TVX_PAYU_KEY: PayU merchant key (PayU Dashboard > Developer > API Details), for PayU payments
+    payu_salt: str = ""  # TVX_PAYU_SALT: the merchant salt that goes with it
     payu_live: bool = False  # TVX_PAYU_ENV=live: real money; anything else uses PayU's test system
     payment_provider: str = ""  # TVX_PAYMENT_PROVIDER: razorpay or payu, when both are set up
     servers_client_id: str = ""  # TVX_SERVERS_CLIENT_ID: the separate "Tenvaultix Server Checks" app (optional)
